@@ -161,8 +161,18 @@ async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str
     numbered = "\n".join(f"{k + 1}. {l}" for k, l in enumerate(src))
     prompt = PROMPT.format(title=title, artist=artist, target=TARGET, numbered=numbered, n=len(src))
 
-    text, model = await (_call_api(prompt) if which == "api" else _call_claude_cli(prompt))
-    data = _extract_json(text)
+    data: dict[str, Any] = {}
+    for _ in range(2):  # models occasionally reply with JSON that's empty or the wrong length
+        text, model = await (_call_api(prompt) if which == "api" else _call_claude_cli(prompt))
+        try:
+            data = _extract_json(text)
+        except ValueError:  # no JSON, or invalid JSON
+            continue
+        raw = data.get("translations")
+        if isinstance(raw, list) and len(raw) == len(src) and any(str(t).strip() for t in raw):
+            break
+    else:
+        raise ValueError(f"Model didn't return a usable translation of all {len(src)} lines")
 
     trans, roman = [""] * len(lines), None
     for k, t in zip(idx, _fit(data.get("translations"), len(src))):

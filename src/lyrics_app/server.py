@@ -118,14 +118,23 @@ def _start(track_id: str, coro_fn) -> None:
     jobs[track_id] = asyncio.create_task(coro_fn(track_id))
 
 
+def _translation_unusable(e: dict[str, Any]) -> bool:
+    """A 'ready' translation with nothing in it: a bad model reply that got cached earlier."""
+    t = e.get("translation", {})
+    return (t.get("status") == "ready"
+            and any(l["text"].strip() for l in e["lyrics"]["lines"])
+            and not any((s or "").strip() for s in t.get("translations", [])))
+
+
 def _get_entry(track_id: str) -> dict[str, Any] | None:
     if track_id in entries:
         return entries[track_id]
     path = _cache_path(track_id)
     if path.exists():
         entries[track_id] = e = json.loads(path.read_text())
-        # Cached lyrics but translation never finished (e.g. key added later) -> retry it
-        if e.get("translation", {}).get("status") not in ("ready", "skipped"):
+        # Cached lyrics but translation never finished (e.g. key added later) or came back
+        # empty -> retry it
+        if e.get("translation", {}).get("status") not in ("ready", "skipped") or _translation_unusable(e):
             e["translation"] = {"status": "pending"}
             _start(track_id, _translate)
         return e
