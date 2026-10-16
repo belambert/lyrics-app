@@ -46,12 +46,13 @@ header {
 .meta { min-width: 0; flex: 1; }
 #title { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #artist { font-size: 14px; color: rgba(255, 255, 255, 0.6); margin-top: 2px; }
-#status {
+#status, #offline {
   display: flex; align-items: center; gap: 7px;
   font-size: 12px; padding: 5px 10px; border-radius: 99px;
   background: var(--panel); color: rgba(255, 255, 255, 0.75); white-space: nowrap;
 }
-#status[hidden] { display: none; }
+#status[hidden], #offline[hidden] { display: none; }
+#offline .spinner { border-top-color: var(--warn); }
 .spinner {
   width: 10px; height: 10px; border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.25); border-top-color: var(--accent);

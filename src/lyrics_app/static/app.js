@@ -8,6 +8,7 @@ const linesEl = $("lines");
 const POLL_MS = 500;          // how often we ask Spotify where it is
 const JITTER_MS = 250;        // ignore corrections smaller than this (avoids flicker)
 const MANUAL_SCROLL_MS = 4000; // pause auto-scroll after the user scrolls
+const OFFLINE_GRACE_MS = 20000; // keep lyrics on screen this long while the server is unreachable
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -26,6 +27,7 @@ const S = {
   lyricsTimer: null,
   userScrollUntil: 0,
   needsRecenter: false,
+  offlineSince: null, // when /api/now started failing, or null while the server answers
 };
 
 // ------------------------------------------------------------ timing
@@ -50,13 +52,26 @@ function findLine(p) {
 
 async function pollNow() {
   try {
-    const r = await fetch("/api/now");
-    handleNow(await r.json());
-  } catch {
-    idle("Can’t reach the lyrics server", "Is `uv run lyrics` still running?");
+    let info = null;
+    try { info = await (await fetch("/api/now")).json(); } catch {}
+    if (info) {
+      S.offlineSince = null;
+      $("offline").hidden = true;
+      handleNow(info);
+    } else handleOffline();
   } finally {
     setTimeout(pollNow, POLL_MS);
   }
+}
+
+function handleOffline() {
+  S.offlineSince ??= Date.now();
+  if (S.trackId !== null && Date.now() - S.offlineSince < OFFLINE_GRACE_MS) {
+    $("offline").hidden = false; // keep the lyrics up; they keep scrolling on the browser clock
+    return;
+  }
+  $("offline").hidden = true;
+  idle("Can’t reach the lyrics server", "Is `uv run lyrics` still running?");
 }
 
 const NEXT_TITLES = {
