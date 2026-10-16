@@ -10,9 +10,16 @@ Shows live, time-synced lyrics for whatever's playing in the Spotify desktop app
 
 ```bash
 cd ~/workspace/lyrics-app
-cp .env.example .env          # then paste your ANTHROPIC_API_KEY
+cp .env.example .env
 uv sync
 ```
+
+Translations need access to Claude, in one of two ways:
+
+- **Your Claude Code login (no API key):** if [Claude Code](https://code.claude.com) is installed and you're logged in (run `claude` once), leave `ANTHROPIC_API_KEY` out of `.env`. The app runs `claude -p` behind the scenes, so it counts against your Claude plan's usage.
+- **An API key:** put `ANTHROPIC_API_KEY` in `.env`. This is faster per song and billed to your API account.
+
+With the default `TRANSLATE_BACKEND=auto`, the app uses the API key if one is set and falls back to Claude Code otherwise. The terminal prints which one it picked when the app starts.
 
 ## Run
 
@@ -62,8 +69,11 @@ All code lives in the `src/lyrics_app/` package:
 
 | Variable | Default | |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none | Required for translations. Lyrics still work without it. |
-| `TRANSLATE_MODEL` | `claude-haiku-5-5` | Use a bigger model for better translations |
+| `TRANSLATE_BACKEND` | `auto` | `auto`, `api` (API key) or `claude-cli` (your Claude Code login) |
+| `ANTHROPIC_API_KEY` | none | Used by the `api` backend. Lyrics work without any translation backend. |
+| `TRANSLATE_MODEL` | `claude-haiku-5-5` | Model for the `api` backend |
+| `CLAUDE_CLI_MODEL` | `haiku` | Model alias or ID for the `claude-cli` backend |
+| `CLAUDE_BIN` | `claude` | Path to Claude Code, if it isn't on your PATH |
 | `TARGET_LANGUAGE` | `English` | Any language works |
 | `PORT` | `8000` | |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |

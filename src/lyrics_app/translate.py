@@ -1,14 +1,25 @@
-"""Translates a whole song in one Claude call, keeping lines aligned 1:1."""
+"""Translates a whole song in one Claude call, keeping lines aligned 1:1.
+
+Two ways to reach Claude (TRANSLATE_BACKEND):
+  api         Anthropic API with ANTHROPIC_API_KEY (fastest)
+  claude-cli  Runs your installed Claude Code (`claude -p`), so it uses whatever
+              you're logged in with there, e.g. your Claude Pro/Max subscription.
+  auto        api if ANTHROPIC_API_KEY is set, else claude-cli if `claude` is installed
+"""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
+import shutil
+import tempfile
 from typing import Any
 
-from anthropic import AsyncAnthropic
-
-MODEL = os.getenv("TRANSLATE_MODEL", "claude-haiku-5-5")
+BACKEND = os.getenv("TRANSLATE_BACKEND", "auto").strip().lower()
+API_MODEL = os.getenv("TRANSLATE_MODEL", "claude-haiku-5-5")
+CLI_MODEL = os.getenv("CLAUDE_CLI_MODEL", "haiku")  # Claude Code model alias or full ID
+CLAUDE_BIN = os.getenv("CLAUDE_BIN", "claude")
 TARGET = os.getenv("TARGET_LANGUAGE", "English")
 
 SYSTEM = (
@@ -40,9 +51,91 @@ Rules:
 """
 
 
-def available() -> bool:
-    return bool(os.getenv("ANTHROPIC_API_KEY"))
+# ------------------------------------------------------------ backend selection
 
+def _claude_path() -> str | None:
+    return shutil.which(CLAUDE_BIN)
+
+
+def backend() -> str | None:
+    """Which backend will be used, or None if nothing is configured."""
+    has_key = bool(os.getenv("ANTHROPIC_API_KEY"))
+    if BACKEND == "api":
+        return "api" if has_key else None
+    if BACKEND in ("claude-cli", "claude", "cli"):
+        return "claude-cli" if _claude_path() else None
+    return "api" if has_key else ("claude-cli" if _claude_path() else None)
+
+
+def available() -> bool:
+    return backend() is not None
+
+
+def unavailable_reason() -> str:
+    if BACKEND == "api":
+        return "TRANSLATE_BACKEND=api but ANTHROPIC_API_KEY isn't set in .env."
+    if BACKEND in ("claude-cli", "claude", "cli"):
+        return f"Couldn't find Claude Code (`{CLAUDE_BIN}`) on your PATH."
+    return "Add ANTHROPIC_API_KEY to .env, or install Claude Code and log in."
+
+
+# ------------------------------------------------------------ backends
+
+async def _call_api(prompt: str) -> tuple[str, str]:
+    from anthropic import AsyncAnthropic
+
+    msg = await AsyncAnthropic().messages.create(
+        model=API_MODEL,
+        max_tokens=8000,
+        system=SYSTEM,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return "".join(b.text for b in msg.content if b.type == "text"), API_MODEL
+
+
+async def _call_claude_cli(prompt: str) -> tuple[str, str]:
+    """One tool-free `claude -p` call using your own Claude Code login."""
+    cmd = [
+        _claude_path() or CLAUDE_BIN, "-p",
+        "--model", CLI_MODEL,
+        "--output-format", "json",
+        "--system-prompt", SYSTEM,
+        "--tools", "",                 # pure text completion, no tool use
+        "--setting-sources", "user",   # ignore any project CLAUDE.md / settings
+        "--strict-mcp-config",         # don't start MCP servers
+    ]
+    env = dict(os.environ)
+    env.pop("ANTHROPIC_API_KEY", None)  # make Claude Code use your login, not a key from .env
+
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=tempfile.gettempdir(),  # neutral folder, so no project context is picked up
+        env=env,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=180)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise RuntimeError("Claude Code took too long to respond")
+
+    stdout, stderr = out.decode(errors="replace").strip(), err.decode(errors="replace").strip()
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError:
+        data = None
+
+    if proc.returncode != 0 or not isinstance(data, dict) or data.get("is_error"):
+        detail = (data or {}).get("result") if isinstance(data, dict) else None
+        detail = detail or stderr or stdout or f"exit code {proc.returncode}"
+        hint = " (Run `claude` in a terminal and log in first.)" if "log" in detail.lower() else ""
+        raise RuntimeError(f"Claude Code: {detail[:300]}{hint}")
+    return str(data.get("result", "")), f"claude-cli:{CLI_MODEL}"
+
+
+# ------------------------------------------------------------ translation
 
 def _extract_json(text: str) -> dict[str, Any]:
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
@@ -59,19 +152,17 @@ def _fit(items: Any, n: int) -> list[str]:
 
 async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str, Any]:
     """`lines` are all lyric lines (may include blanks). Returns arrays aligned to `lines`."""
+    which = backend()
+    if which is None:
+        raise RuntimeError(unavailable_reason())
+
     idx = [i for i, l in enumerate(lines) if l.strip()]  # only send non-empty lines
     src = [lines[i] for i in idx]
     numbered = "\n".join(f"{k + 1}. {l}" for k, l in enumerate(src))
+    prompt = PROMPT.format(title=title, artist=artist, target=TARGET, numbered=numbered, n=len(src))
 
-    client = AsyncAnthropic()
-    msg = await client.messages.create(
-        model=MODEL,
-        max_tokens=8000,
-        system=SYSTEM,
-        messages=[{"role": "user", "content": PROMPT.format(
-            title=title, artist=artist, target=TARGET, numbered=numbered, n=len(src))}],
-    )
-    data = _extract_json("".join(b.text for b in msg.content if b.type == "text"))
+    text, model = await (_call_api(prompt) if which == "api" else _call_claude_cli(prompt))
+    data = _extract_json(text)
 
     trans, roman = [""] * len(lines), None
     for k, t in zip(idx, _fit(data.get("translations"), len(src))):
@@ -88,5 +179,5 @@ async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str
         "target_language": TARGET,
         "translations": trans,
         "romanized": roman,
-        "model": MODEL,
+        "model": model,
     }

@@ -70,8 +70,7 @@ async def _translate(track_id: str) -> None:
         e["translation"] = {"status": "ready", **MOCK_TRANSLATION}
         return
     if not translate.available():
-        e["translation"] = {"status": "disabled",
-                            "error": "Add ANTHROPIC_API_KEY to .env to enable translations."}
+        e["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}
         return
     e["translation"] = {"status": "loading"}
     try:
@@ -182,7 +181,9 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 def main() -> None:
     url = f"http://localhost:{PORT}"
-    print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}\n")
+    print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
+    which = translate.backend()
+    print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}\n")
     if os.getenv("NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
