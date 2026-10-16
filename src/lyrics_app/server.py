@@ -10,6 +10,7 @@ import json
 import os
 import re
 import threading
+import time
 import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -39,6 +40,8 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 REDIRECT_URI = f"http://127.0.0.1:{PORT}/spotify/callback"  # Spotify requires a loopback IP
 PREFETCH_EVERY_S = 10
+RETRY_FAILED_AFTER_S = 60   # how long a failed prefetch waits before trying again
+MAX_PREFETCH_RETRIES = 3
 
 spotify_queue.configure(CACHE_DIR)
 player = MockPlayer() if MOCK else SpotifyPlayer()
@@ -48,6 +51,8 @@ entries: dict[str, dict[str, Any]] = {}
 seen_tracks: dict[str, dict[str, Any]] = {}  # metadata from /api/now, needed for lookups
 jobs: dict[str, asyncio.Task] = {}
 upcoming_id: str | None = None  # next track in the Spotify queue, set by the prefetch loop
+current_id: str | None = None   # track last seen playing, to notice when a new one starts
+prefetch_retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries so far]
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
@@ -133,11 +138,36 @@ def _get_entry(track_id: str) -> dict[str, Any] | None:
     return entries[track_id]
 
 
-def _next_status(current_id: str | None) -> str | None:
+def _failed_stage(e: dict[str, Any]) -> str | None:
+    """Which step hit an error worth retrying. 'not_found' isn't one: asking again won't help."""
+    if e["lyrics"]["status"] == "error":
+        return "lyrics"
+    if e["translation"]["status"] == "error":
+        return "translation"
+    return None
+
+
+def _retry_failed(track_id: str) -> bool:
+    """Restart whichever step failed for a track. False if nothing failed or a job is running."""
+    e = entries.get(track_id)
+    if not e or ((job := jobs.get(track_id)) and not job.done()):
+        return False
+    if (stage := _failed_stage(e)) == "lyrics":
+        e["lyrics"], e["translation"] = {"status": "loading"}, {"status": "pending"}
+        _start(track_id, _process)
+    elif stage == "translation":
+        e["translation"] = {"status": "pending"}
+        _start(track_id, _translate)
+    else:
+        return False
+    return True
+
+
+def _next_status(current: str | None) -> str | None:
     """How the queued track's prefetch went: "ready", "failed", or None (still working/none)."""
     # The loop only refreshes upcoming_id every few seconds, so right after a
     # track change it can still point at the song that just started.
-    if not upcoming_id or upcoming_id == current_id:
+    if not upcoming_id or upcoming_id == current:
         return None
     e = entries.get(upcoming_id)
     if not e:
@@ -157,9 +187,19 @@ async def _prefetch_loop() -> None:
         try:
             nxt = await spotify_queue.next_track()
             upcoming_id = nxt["id"] if nxt else None
-            if nxt and nxt["id"] not in seen_tracks:
-                seen_tracks[nxt["id"]] = nxt
-                _get_entry(nxt["id"])  # starts the background fetch (or loads the cache)
+            if nxt:
+                tid = nxt["id"]
+                seen_tracks[tid] = nxt
+                # No-op if an entry exists; otherwise (new track, or cleared by ↻ Refetch)
+                # it starts the background fetch or loads the cache.
+                e = _get_entry(tid)
+                if e and _failed_stage(e):
+                    last, tries = prefetch_retries.setdefault(tid, [time.time(), 0])
+                    if tries < MAX_PREFETCH_RETRIES and time.time() - last >= RETRY_FAILED_AFTER_S:
+                        prefetch_retries[tid] = [time.time(), tries + 1]
+                        _retry_failed(tid)
+                elif e and e["lyrics"]["status"] == "ready" and e["translation"]["status"] in DONE:
+                    prefetch_retries.pop(tid, None)
         except Exception as ex:  # a flaky network shouldn't kill the loop
             print(f"  prefetch: {type(ex).__name__}: {ex}")
         await asyncio.sleep(PREFETCH_EVERY_S)
@@ -182,10 +222,14 @@ app = FastAPI(title="Lyrics", lifespan=lifespan)
 
 @app.get("/api/now")
 async def now() -> dict[str, Any]:
+    global current_id
     info = await player.now_playing()
     current = (info.get("track") or {}).get("id")
     if (t := info.get("track")) and not info.get("is_ad"):
         seen_tracks[t["id"]] = t
+        if current != current_id:  # a new song started: give a failed prefetch another go
+            current_id = current
+            _retry_failed(current)
     return {**info, "next_status": _next_status(current)}
 
 
