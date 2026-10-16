@@ -1,6 +1,6 @@
 """Live Spotify lyrics + translation.
 
-Run:  uv run lyrics                  (then open http://localhost:8000)
+Run:  uv run lyrics                  (then open http://localhost:5972)
 Mock: LYRICS_MOCK=1 uv run lyrics    (no Spotify needed)
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc  # noqa:
 from .player import MockPlayer, SpotifyPlayer  # noqa: E402
 
 MOCK = os.getenv("LYRICS_MOCK") == "1"
-PORT = int(os.getenv("PORT", "8000"))
+PORT = int(os.getenv("PORT", "5972"))  # LYRC on a phone keypad
 CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 

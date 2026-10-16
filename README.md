@@ -25,16 +25,16 @@ With the default `TRANSLATE_BACKEND=auto`, the app uses the API key if one is se
 
 Spotify's AppleScript interface can't see your queue, so loading the next song's lyrics and translation in advance uses the Spotify Web API. It takes a one-time setup:
 
-1. At the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an app. Add `http://127.0.0.1:8000/spotify/callback` as a redirect URI (change the port if you set `PORT`) and tick **Web API**.
+1. At the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an app. Add `http://127.0.0.1:5972/spotify/callback` as a redirect URI (change the port if you set `PORT`) and tick **Web API**.
 2. Put the app's client ID in `.env` as `SPOTIFY_CLIENT_ID`. There's no client secret to manage.
-3. Run `uv run lyrics`, then open `http://127.0.0.1:8000/spotify/login` once and approve. The login is saved in `cache/`.
+3. Run `uv run lyrics`, then open `http://127.0.0.1:5972/spotify/login` once and approve. The login is saved in `cache/`.
 
 Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts.
 
 ## Run
 
 ```bash
-uv run lyrics                 # opens http://localhost:8000
+uv run lyrics                 # opens http://localhost:5972
 # or: uv run python -m lyrics_app
 ```
 
@@ -87,7 +87,7 @@ All code lives in the `src/lyrics_app/` package:
 | `CLAUDE_BIN` | `claude` | Path to Claude Code, if it isn't on your PATH |
 | `TARGET_LANGUAGE` | `English` | Any language works |
 | `SPOTIFY_CLIENT_ID` | none | Turns on prefetching of the next queued song (see above) |
-| `PORT` | `8000` | |
+| `PORT` | `5972` | "LYRC" on a phone keypad |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
 
