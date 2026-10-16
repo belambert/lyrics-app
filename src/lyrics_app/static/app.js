@@ -8,8 +8,6 @@ const linesEl = $("lines");
 const POLL_MS = 500;          // how often we ask Spotify where it is
 const JITTER_MS = 250;        // ignore corrections smaller than this (avoids flicker)
 const MANUAL_SCROLL_MS = 4000; // pause auto-scroll after the user scrolls
-const OFFLINE_GRACE_MS = 20000; // keep lyrics on screen this long while the server is unreachable
-
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -27,7 +25,6 @@ const S = {
   lyricsTimer: null,
   userScrollUntil: 0,
   needsRecenter: false,
-  offlineSince: null, // when /api/now started failing, or null while the server answers
 };
 
 // ------------------------------------------------------------ timing
@@ -55,7 +52,6 @@ async function pollNow() {
     let info = null;
     try { info = await (await fetch("/api/now")).json(); } catch {}
     if (info) {
-      S.offlineSince = null;
       $("offline").hidden = true;
       handleNow(info);
     } else handleOffline();
@@ -65,9 +61,11 @@ async function pollNow() {
 }
 
 function handleOffline() {
-  S.offlineSince ??= Date.now();
-  if (S.trackId !== null && Date.now() - S.offlineSince < OFFLINE_GRACE_MS) {
-    $("offline").hidden = false; // keep the lyrics up; they keep scrolling on the browser clock
+  // Keep the lyrics up, scrolling on the browser clock, until the song would have
+  // ended (after that we can't know what's playing). A paused song never ends.
+  const songOver = S.base.playing && S.base.duration && position() >= S.base.duration;
+  if (S.trackId !== null && !songOver) {
+    $("offline").hidden = false;
     return;
   }
   $("offline").hidden = true;
