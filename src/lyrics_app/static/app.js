@@ -25,6 +25,9 @@ const S = {
   lyricsTimer: null,
   userScrollUntil: 0,
   needsRecenter: false,
+  autoY: null,      // exact scroll position while auto-scrolling unsynced lyrics
+  adoptScroll: false,  // the user scrolled; take their position as the new progress when we resume
+  progressOffset: 0,   // how far (fraction of the lyrics) the user has moved us from the song's progress
 };
 
 // ------------------------------------------------------------ timing
@@ -159,6 +162,7 @@ function clearLyrics() {
   clearTimeout(S.lyricsTimer);
   linesEl.replaceChildren();
   S.lines = []; S.lineEls = []; S.synced = false; S.active = -2; S.renderKey = null;
+  S.progressOffset = 0; S.adoptScroll = false;
   scroller.scrollTop = 0;
 }
 
@@ -269,12 +273,24 @@ function followProgress() {
     const r = el.getBoundingClientRect();
     return scroller.scrollTop + (r.top - sr.top) + r.height / 2;
   };
-  const progress = Math.min(1, position() / S.base.duration);
+  const songProgress = Math.min(1, position() / S.base.duration);
   const a = center(first), b = center(last);
+  if (S.autoY === null && S.adoptScroll && b > a) {
+    // The user scrolled by hand: where they landed is now the progress through the lyrics.
+    // Keep it as an offset from the song's progress, so scrolling continues at the same pace from there.
+    const landed = (scroller.scrollTop + sr.height * 0.4 - a) / (b - a);
+    S.progressOffset = landed - songProgress;
+  }
+  S.adoptScroll = false;
+  const progress = Math.max(0, Math.min(1, songProgress + S.progressOffset));
   const target = Math.max(0, a + (b - a) * progress - sr.height * 0.4);
-  const gap = target - scroller.scrollTop;
+  // Track the position ourselves instead of reading scrollTop back: browsers snap it to
+  // whole pixels, which swallows small steps and makes slow scrolling lurch.
+  S.autoY ??= scroller.scrollTop;
+  const gap = target - S.autoY;
   // Ease toward the target so resuming after a manual scroll glides; jump if it's far off.
-  scroller.scrollTop += Math.abs(gap) > sr.height * 2 ? gap : gap * 0.1;
+  S.autoY += Math.abs(gap) > sr.height * 2 ? gap : gap * 0.1;
+  scroller.scrollTop = S.autoY;
 }
 
 function frame() {
@@ -287,6 +303,8 @@ function frame() {
     else if (S.needsRecenter && Date.now() >= S.userScrollUntil) scrollToActive(true);
   } else if (S.lines.length && S.base.duration && autoScroll.checked && Date.now() >= S.userScrollUntil) {
     followProgress();
+  } else {
+    S.autoY = null; // not driving the scroll now (manual scroll, toggled off); re-sync on resume
   }
   requestAnimationFrame(frame);
 }
@@ -397,6 +415,7 @@ for (const ev of ["wheel", "touchmove"]) {
   scroller.addEventListener(ev, () => {
     S.userScrollUntil = Date.now() + MANUAL_SCROLL_MS;
     S.needsRecenter = true;
+    S.adoptScroll = true;
   }, { passive: true });
 }
 window.addEventListener("resize", () => { if (S.active >= 0) scrollToActive(false); });
