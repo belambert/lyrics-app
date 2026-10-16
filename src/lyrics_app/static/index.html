@@ -37,8 +37,24 @@
     </label>
     <label class="toggle"><input id="show-trans" type="checkbox" checked> Translation</label>
     <label class="toggle"><input id="show-roman" type="checkbox" checked> Romanization</label>
-    <button id="refresh" title="Fetch lyrics again (wrong match?)">↻ Refetch</button>
+    <div class="actions">
+      <button id="paste" title="Use your own lyrics for this song">✎ Paste lyrics</button>
+      <button id="refresh" title="Fetch lyrics again (wrong match?)">↻ Refetch</button>
+    </div>
   </footer>
+
+  <dialog id="paste-dialog">
+    <form method="dialog" id="paste-form">
+      <h2>Paste lyrics</h2>
+      <p>Plain text, or LRC with <code>[01:23.45]</code> timestamps for live highlighting. These replace the current lyrics for this song.</p>
+      <textarea id="paste-text" rows="14" placeholder="Paste lyrics here…" spellcheck="false"></textarea>
+      <div id="paste-error" hidden></div>
+      <div class="dialog-buttons">
+        <button type="button" id="paste-cancel">Cancel</button>
+        <button type="submit" id="paste-save" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
 
   <script src="/static/app.js"></script>
 </body>

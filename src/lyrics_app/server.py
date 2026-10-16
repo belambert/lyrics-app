@@ -30,7 +30,7 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from . import spotify_queue, translate  # noqa: E402
-from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc  # noqa: E402
+from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc, parse_plain  # noqa: E402
 from .player import MockPlayer, SpotifyPlayer  # noqa: E402
 
 MOCK = os.getenv("LYRICS_MOCK") == "1"
@@ -250,6 +250,34 @@ async def refresh(id: str) -> dict[str, Any]:
     _cache_path(id).unlink(missing_ok=True)
     if track:
         seen_tracks[id] = track
+    return {"ok": True}
+
+
+class CustomLyrics(BaseModel):
+    text: str
+
+
+@app.post("/api/lyrics/custom")
+async def set_custom_lyrics(id: str, body: CustomLyrics) -> dict[str, bool]:
+    """Use lyrics the user pasted for a track (plain text, or LRC with [mm:ss.xx] stamps)."""
+    track = (entries.get(id) or {}).get("track") or seen_tracks.get(id)
+    if not track:
+        raise HTTPException(404, "Unknown track; it must be playing first.")
+    text = re.sub(r"\n{3,}", "\n\n", body.text.replace("\r\n", "\n").replace("\r", "\n")).strip()
+    if not text:
+        raise HTTPException(400, "Paste some lyrics first.")
+    lines = parse_lrc(text)
+    synced = len(lines) >= 2
+    if not synced:
+        lines = parse_plain(text)
+    if job := jobs.pop(id, None):  # drop any lookup/translation still running for the old text
+        job.cancel()
+    entries[id] = {"track": track,
+                   "lyrics": {"status": "ready", "synced": synced, "instrumental": False,
+                              "lines": lines, "source": "manual"},
+                   "translation": {"status": "pending"}}
+    _save(id)
+    _start(id, _translate)
     return {"ok": True}
 
 
