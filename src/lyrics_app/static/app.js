@@ -59,7 +59,24 @@ async function pollNow() {
   }
 }
 
+const NEXT_TITLES = {
+  ready: "Next song’s lyrics are ready",
+  failed: "Couldn’t prefetch the next song’s lyrics",
+};
+
+function setNextIndicator(status) {
+  const el = $("next-ready");
+  el.classList.toggle("ready", status === "ready");
+  el.classList.toggle("failed", status === "failed");
+  // keep the last tooltip while fading out, so it doesn't flash empty
+  if (status in NEXT_TITLES) {
+    el.title = NEXT_TITLES[status];
+    el.setAttribute("aria-label", NEXT_TITLES[status]);
+  }
+}
+
 function handleNow(info) {
+  setNextIndicator(info.next_status);
   switch (info.state) {
     case "not_running": return idle("Spotify isn’t open", "Open Spotify and play a song.");
     case "stopped": return idle("Nothing playing", "Press play in Spotify.");

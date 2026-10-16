@@ -6,6 +6,7 @@
   --trans-dim: rgba(185, 212, 255, 0.55);
   --panel: rgba(0, 0, 0, 0.35);
   --accent: #1ed760;
+  --warn: #ff8a3d;
 }
 
 * { box-sizing: border-box; }
@@ -57,6 +58,13 @@ header {
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* Barely-there dot for the queued song: green = lyrics loaded, amber = prefetch failed */
+#next-ready {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--accent); opacity: 0; transition: opacity 0.6s, background-color 0.3s;
+}
+#next-ready.ready { opacity: 0.45; }
+#next-ready.failed { background: var(--warn); opacity: 0.7; }
 #lang {
   font-size: 12px; padding: 5px 10px; border-radius: 99px;
   background: var(--panel); color: rgba(255, 255, 255, 0.75); white-space: nowrap;

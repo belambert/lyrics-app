@@ -47,6 +47,7 @@ player = MockPlayer() if MOCK else SpotifyPlayer()
 entries: dict[str, dict[str, Any]] = {}
 seen_tracks: dict[str, dict[str, Any]] = {}  # metadata from /api/now, needed for lookups
 jobs: dict[str, asyncio.Task] = {}
+upcoming_id: str | None = None  # next track in the Spotify queue, set by the prefetch loop
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
@@ -132,11 +133,31 @@ def _get_entry(track_id: str) -> dict[str, Any] | None:
     return entries[track_id]
 
 
+def _next_status(current_id: str | None) -> str | None:
+    """How the queued track's prefetch went: "ready", "failed", or None (still working/none)."""
+    # The loop only refreshes upcoming_id every few seconds, so right after a
+    # track change it can still point at the song that just started.
+    if not upcoming_id or upcoming_id == current_id:
+        return None
+    e = entries.get(upcoming_id)
+    if not e:
+        return None
+    lyrics, trans = e["lyrics"]["status"], e["translation"]["status"]
+    if lyrics in ("not_found", "error") or trans == "error":
+        return "failed"
+    if lyrics == "ready" and trans in DONE:
+        return "ready"
+    return None
+
+
 async def _prefetch_loop() -> None:
     """Look up lyrics + translation for the next queued track before it starts."""
+    global upcoming_id
     while True:
         try:
-            if (nxt := await spotify_queue.next_track()) and nxt["id"] not in seen_tracks:
+            nxt = await spotify_queue.next_track()
+            upcoming_id = nxt["id"] if nxt else None
+            if nxt and nxt["id"] not in seen_tracks:
                 seen_tracks[nxt["id"]] = nxt
                 _get_entry(nxt["id"])  # starts the background fetch (or loads the cache)
         except Exception as ex:  # a flaky network shouldn't kill the loop
@@ -162,9 +183,10 @@ app = FastAPI(title="Lyrics", lifespan=lifespan)
 @app.get("/api/now")
 async def now() -> dict[str, Any]:
     info = await player.now_playing()
+    current = (info.get("track") or {}).get("id")
     if (t := info.get("track")) and not info.get("is_ad"):
         seen_tracks[t["id"]] = t
-    return info
+    return {**info, "next_status": _next_status(current)}
 
 
 @app.get("/api/lyrics")
