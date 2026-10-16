@@ -145,6 +145,7 @@ function render(entry) {
   const key = `${L.status}|${T.status}`;
   if (key === S.renderKey) return;
   S.renderKey = key;
+  $("status").hidden = true;
 
   if (L.status === "loading") return showMessage("Finding lyrics…");
   if (L.status === "not_found") {
@@ -154,6 +155,9 @@ function render(entry) {
   if (L.status === "error") { S.renderKey = key; return showMessage("Couldn’t load lyrics", L.error); }
   if (L.instrumental) return showMessage("♪ Instrumental ♪");
   showMessage("");
+
+  // header pill, so it stays visible while the lyrics scroll
+  $("status").hidden = !(T.status === "pending" || T.status === "loading");
 
   // language badge
   const lang = $("lang");
@@ -199,7 +203,6 @@ function render(entry) {
 function noticeText(L, T) {
   const parts = [];
   if (!L.synced) parts.push("These lyrics aren’t time-synced, so there’s no live highlighting.");
-  if (T.status === "pending" || T.status === "loading") parts.push("Translating…");
   if (T.status === "disabled" || T.status === "error") parts.push(`Translation unavailable: ${T.error}`);
   return parts.join(" ");
 }
