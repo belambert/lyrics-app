@@ -1,9 +1,9 @@
 :root {
   --fg: #fff;
-  --dim: rgba(255, 255, 255, 0.32);
-  --past: rgba(255, 255, 255, 0.22);
+  --dim: rgba(255, 255, 255, 0.55);
+  --past: rgba(255, 255, 255, 0.4);
   --trans: #b9d4ff;
-  --trans-dim: rgba(185, 212, 255, 0.35);
+  --trans-dim: rgba(185, 212, 255, 0.55);
   --panel: rgba(0, 0, 0, 0.35);
   --accent: #1ed760;
 }
@@ -16,7 +16,7 @@ html, body {
   overflow: hidden;
   background: #121216;
   color: var(--fg);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Hiragino Sans",
+  font-family: "Figtree", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Hiragino Sans",
     "Apple SD Gothic Neo", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -82,8 +82,7 @@ main::-webkit-scrollbar { display: none; }
 .trans:empty, .roman:empty { display: none; }
 
 .synced .line.past .orig { color: var(--past); }
-.synced .line.past .trans { color: rgba(185, 212, 255, 0.22); }
-.synced .line.active { transform: scale(1.025); }
+.synced .line.past .trans { color: rgba(185, 212, 255, 0.4); }
 .synced .line.active .orig { color: var(--fg); text-shadow: 0 0 24px rgba(255,255,255,.25); }
 .synced .line.active .roman { color: rgba(255, 255, 255, 0.75); }
 .synced .line.active .trans { color: var(--trans); }

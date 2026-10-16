@@ -1,6 +1,7 @@
 """Fetches time-synced lyrics from LRCLIB (https://lrclib.net) and parses LRC."""
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -65,6 +66,20 @@ def _pick_best(results: list[dict], duration_s: float) -> dict | None:
     return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
 
 
+async def _get(client: httpx.AsyncClient, path: str, params: dict[str, Any]) -> httpx.Response:
+    """GET with retries on 5xx (LRCLIB sometimes answers 503 'server is busy').
+
+    Raises if it still fails, so an outage isn't mistaken for 'no lyrics exist'.
+    """
+    for attempt in range(6):
+        r = await client.get(f"{LRCLIB}/{path}", params=params)
+        if r.status_code < 500:
+            return r
+        if attempt < 5:
+            await asyncio.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
+
+
 async def fetch_lyrics(track: dict[str, Any]) -> dict[str, Any] | None:
     """Returns {'synced', 'instrumental', 'lines', 'source_id'} or None if not found."""
     duration_s = track["duration_ms"] / 1000
@@ -73,7 +88,7 @@ async def fetch_lyrics(track: dict[str, Any]) -> dict[str, Any] | None:
     ) as client:
         data = None
         # 1) exact lookup (fast, best match when metadata lines up)
-        r = await client.get(f"{LRCLIB}/get", params={
+        r = await _get(client, "get", {
             "track_name": track["name"],
             "artist_name": track["artist"],
             "album_name": track["album"],
@@ -88,7 +103,7 @@ async def fetch_lyrics(track: dict[str, Any]) -> dict[str, Any] | None:
                 {"track_name": _clean_title(track["name"]), "artist_name": track["artist"]},
                 {"q": f"{_clean_title(track['name'])} {track['artist']}"},
             ):
-                r = await client.get(f"{LRCLIB}/search", params=params)
+                r = await _get(client, "search", params)
                 if r.status_code == 200 and (data := _pick_best(r.json(), duration_s)):
                     break
 

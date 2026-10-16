@@ -15,15 +15,15 @@ SEP = "\x1f"  # ASCII unit separator: safe to split on, never in track names
 NOW_PLAYING_SCRIPT = """
 if application "Spotify" is running then
 	tell application "Spotify"
-		set st to player state as string
-		if st is "stopped" then return "STOPPED"
+		set pstate to player state as string
+		if pstate is "stopped" then return "STOPPED"
 		set t to current track
 		set art to ""
 		try
 			set art to artwork url of t
 		end try
 		set sep to (character id 31)
-		return (id of t) & sep & (name of t) & sep & (artist of t) & sep & (album of t) & sep & ((duration of t) as string) & sep & ((player position) as string) & sep & st & sep & art
+		return (id of t) & sep & (name of t) & sep & (artist of t) & sep & (album of t) & sep & ((duration of t) as string) & sep & ((player position) as string) & sep & pstate & sep & art
 	end tell
 else
 	return "NOT_RUNNING"
