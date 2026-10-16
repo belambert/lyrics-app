@@ -141,6 +141,7 @@ footer:hover, footer:focus-within { opacity: 1; }
 #offset-label { font-variant-numeric: tabular-nums; min-width: 44px; }
 .toggle { display: flex; align-items: center; gap: 5px; cursor: pointer; }
 .toggle input { accent-color: var(--accent); }
+.toggle[hidden] { display: none; }
 button {
   margin-left: auto; background: var(--panel); color: inherit; border: 1px solid rgba(255,255,255,.15);
   border-radius: 99px; padding: 5px 12px; font: inherit; cursor: pointer;

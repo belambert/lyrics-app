@@ -176,6 +176,7 @@ function render(entry) {
   if (key === S.renderKey) return;
   S.renderKey = key;
   $("status").hidden = true;
+  $("autoscroll-toggle").hidden = true;
 
   if (L.status === "loading") return showMessage("Finding lyrics…");
   if (L.status === "not_found") {
@@ -198,6 +199,7 @@ function render(entry) {
 
   S.lines = L.lines;
   S.synced = L.synced;
+  $("autoscroll-toggle").hidden = L.synced;
   const showTrans = T.status === "ready" && !T.is_target_language;
 
   const frag = document.createDocumentFragment();
@@ -257,6 +259,24 @@ function scrollToActive(smooth) {
   S.needsRecenter = false;
 }
 
+// No timestamps to follow, so spread the scroll evenly over the song: how far through
+// it we are is how far down the lyrics we show. Approximate (intros and outros skew it),
+// but keeps the sung part near the same spot as in the synced view.
+function followProgress() {
+  const first = S.lineEls[0], last = S.lineEls[S.lineEls.length - 1];
+  const sr = scroller.getBoundingClientRect();
+  const center = (el) => {
+    const r = el.getBoundingClientRect();
+    return scroller.scrollTop + (r.top - sr.top) + r.height / 2;
+  };
+  const progress = Math.min(1, position() / S.base.duration);
+  const a = center(first), b = center(last);
+  const target = Math.max(0, a + (b - a) * progress - sr.height * 0.4);
+  const gap = target - scroller.scrollTop;
+  // Ease toward the target so resuming after a manual scroll glides; jump if it's far off.
+  scroller.scrollTop += Math.abs(gap) > sr.height * 2 ? gap : gap * 0.1;
+}
+
 function frame() {
   if (S.trackId && S.base.duration) {
     $("progress-fill").style.width = `${(position() / S.base.duration) * 100}%`;
@@ -265,6 +285,8 @@ function frame() {
     const i = findLine(position() + S.offset);
     if (i !== S.active) setActive(i);
     else if (S.needsRecenter && Date.now() >= S.userScrollUntil) scrollToActive(true);
+  } else if (S.lines.length && S.base.duration && autoScroll.checked && Date.now() >= S.userScrollUntil) {
+    followProgress();
   }
   requestAnimationFrame(frame);
 }
@@ -304,6 +326,10 @@ for (const [id, cls] of [["show-trans", "hide-trans"], ["show-roman", "hide-roma
     document.body.classList.toggle(cls, !box.checked);
   });
 }
+
+const autoScroll = $("auto-scroll"); // only shown for lyrics without timestamps
+autoScroll.checked = store.get("auto-scroll", true);
+autoScroll.addEventListener("change", () => store.set("auto-scroll", autoScroll.checked));
 
 $("refresh").addEventListener("click", async () => {
   if (!S.trackId) return;
