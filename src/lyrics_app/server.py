@@ -11,6 +11,7 @@ import os
 import re
 import threading
 import webbrowser
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +24,11 @@ load_dotenv(PROJECT_DIR / ".env")  # before importing translate, which reads env
 
 import uvicorn  # noqa: E402
 from fastapi import FastAPI, HTTPException  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from . import translate  # noqa: E402
+from . import spotify_queue, translate  # noqa: E402
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc  # noqa: E402
 from .player import MockPlayer, SpotifyPlayer  # noqa: E402
 
@@ -36,8 +37,11 @@ PORT = int(os.getenv("PORT", "8000"))
 CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
+REDIRECT_URI = f"http://127.0.0.1:{PORT}/spotify/callback"  # Spotify requires a loopback IP
+PREFETCH_EVERY_S = 10
+
+spotify_queue.configure(CACHE_DIR)
 player = MockPlayer() if MOCK else SpotifyPlayer()
-app = FastAPI(title="Lyrics")
 
 # track_id -> {"track", "lyrics", "translation"}; mirrors cache/*.json
 entries: dict[str, dict[str, Any]] = {}
@@ -128,6 +132,31 @@ def _get_entry(track_id: str) -> dict[str, Any] | None:
     return entries[track_id]
 
 
+async def _prefetch_loop() -> None:
+    """Look up lyrics + translation for the next queued track before it starts."""
+    while True:
+        try:
+            if (nxt := await spotify_queue.next_track()) and nxt["id"] not in seen_tracks:
+                seen_tracks[nxt["id"]] = nxt
+                _get_entry(nxt["id"])  # starts the background fetch (or loads the cache)
+        except Exception as ex:  # a flaky network shouldn't kill the loop
+            print(f"  prefetch: {type(ex).__name__}: {ex}")
+        await asyncio.sleep(PREFETCH_EVERY_S)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    task = None
+    if not MOCK and spotify_queue.enabled():
+        task = asyncio.create_task(_prefetch_loop())
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Lyrics", lifespan=lifespan)
+
+
 # ---------------------------------------------------------------- API
 
 @app.get("/api/now")
@@ -171,6 +200,25 @@ async def seek(body: Seek) -> dict[str, bool]:
     return {"ok": True}
 
 
+@app.get("/spotify/login")
+async def spotify_login() -> RedirectResponse:
+    if not spotify_queue.enabled():
+        raise HTTPException(400, "Set SPOTIFY_CLIENT_ID in .env first.")
+    return RedirectResponse(spotify_queue.authorize_url(REDIRECT_URI))
+
+
+@app.get("/spotify/callback")
+async def spotify_callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+    if error or not code:
+        raise HTTPException(400, f"Spotify login failed: {error or 'no code returned'}")
+    try:
+        await spotify_queue.finish_login(code, state, REDIRECT_URI)
+    except Exception as ex:
+        raise HTTPException(400, f"Spotify login failed: {ex}")
+    return HTMLResponse("<h3>Connected to Spotify.</h3><p>Upcoming songs will now be "
+                        "prefetched. You can close this tab.</p>")
+
+
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
@@ -183,7 +231,15 @@ def main() -> None:
     url = f"http://localhost:{PORT}"
     print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
     which = translate.backend()
-    print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}\n")
+    print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}")
+    if MOCK:
+        print("  Prefetch: off (mock mode)\n")
+    elif not spotify_queue.enabled():
+        print("  Prefetch: off — set SPOTIFY_CLIENT_ID in .env to load the next song early\n")
+    elif not spotify_queue.logged_in():
+        print(f"  Prefetch: log in once at http://127.0.0.1:{PORT}/spotify/login\n")
+    else:
+        print("  Prefetch: on\n")
     if os.getenv("NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

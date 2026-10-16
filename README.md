@@ -21,6 +21,16 @@ Translations need access to Claude, in one of two ways:
 
 With the default `TRANSLATE_BACKEND=auto`, the app uses the API key if one is set and falls back to Claude Code otherwise. The terminal prints which one it picked when the app starts.
 
+### Prefetching the next song (optional)
+
+Spotify's AppleScript interface can't see your queue, so loading the next song's lyrics and translation in advance uses the Spotify Web API. It takes a one-time setup:
+
+1. At the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an app. Add `http://127.0.0.1:8000/spotify/callback` as a redirect URI (change the port if you set `PORT`) and tick **Web API**.
+2. Put the app's client ID in `.env` as `SPOTIFY_CLIENT_ID`. There's no client secret to manage.
+3. Run `uv run lyrics`, then open `http://127.0.0.1:8000/spotify/login` once and approve. The login is saved in `cache/`.
+
+Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts.
+
 ## Run
 
 ```bash
@@ -60,6 +70,7 @@ All code lives in the `src/lyrics_app/` package:
 | `player.py` | AppleScript calls for now playing and seek, plus the mock player |
 | `lyrics.py` | LRCLIB lookup (exact match, then fuzzy search) and the LRC parser |
 | `translate.py` | Translates the whole song in one Claude call, keeping lines 1:1 |
+| `spotify_queue.py` | Optional Spotify Web API login that finds the next queued track for prefetching |
 | `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
 | `static/` | The UI: plain HTML, CSS and JS, no build step |
 
@@ -75,6 +86,7 @@ All code lives in the `src/lyrics_app/` package:
 | `CLAUDE_CLI_MODEL` | `haiku` | Model alias or ID for the `claude-cli` backend |
 | `CLAUDE_BIN` | `claude` | Path to Claude Code, if it isn't on your PATH |
 | `TARGET_LANGUAGE` | `English` | Any language works |
+| `SPOTIFY_CLIENT_ID` | none | Turns on prefetching of the next queued song (see above) |
 | `PORT` | `8000` | |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
