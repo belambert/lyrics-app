@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lyrics</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div id="bg"></div>
+  <div class="progress"><div id="progress-fill"></div></div>
+
+  <header>
+    <img id="art" alt="" hidden>
+    <div class="meta">
+      <div id="title">Waiting for Spotify…</div>
+      <div id="artist"></div>
+    </div>
+    <div id="lang" hidden></div>
+  </header>
+
+  <main id="scroller">
+    <div id="message"></div>
+    <div id="lines"></div>
+  </main>
+
+  <footer>
+    <label class="offset" title="Shortcut: [ and ]">
+      <span>Timing</span>
+      <input id="offset" type="range" min="-3000" max="3000" step="50" value="0">
+      <output id="offset-label">0.0s</output>
+    </label>
+    <label class="toggle"><input id="show-trans" type="checkbox" checked> Translation</label>
+    <label class="toggle"><input id="show-roman" type="checkbox" checked> Romanization</label>
+    <button id="refresh" title="Fetch lyrics again (wrong match?)">↻ Refetch</button>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

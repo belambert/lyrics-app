@@ -1,0 +1,188 @@
+"""Live Spotify lyrics + translation.
+
+Run:  uv run lyrics                  (then open http://localhost:8000)
+Mock: LYRICS_MOCK=1 uv run lyrics    (no Spotify needed)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import threading
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+PKG_DIR = Path(__file__).resolve().parent          # src/lyrics_app
+PROJECT_DIR = PKG_DIR.parents[1]                   # repo root (holds .env and cache/)
+STATIC_DIR = PKG_DIR / "static"
+load_dotenv(PROJECT_DIR / ".env")  # before importing translate, which reads env vars
+
+import uvicorn  # noqa: E402
+from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+from fastapi.staticfiles import StaticFiles  # noqa: E402
+from pydantic import BaseModel  # noqa: E402
+
+from . import translate  # noqa: E402
+from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc  # noqa: E402
+from .player import MockPlayer, SpotifyPlayer  # noqa: E402
+
+MOCK = os.getenv("LYRICS_MOCK") == "1"
+PORT = int(os.getenv("PORT", "8000"))
+CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+player = MockPlayer() if MOCK else SpotifyPlayer()
+app = FastAPI(title="Lyrics")
+
+# track_id -> {"track", "lyrics", "translation"}; mirrors cache/*.json
+entries: dict[str, dict[str, Any]] = {}
+seen_tracks: dict[str, dict[str, Any]] = {}  # metadata from /api/now, needed for lookups
+jobs: dict[str, asyncio.Task] = {}
+
+DONE = {"ready", "skipped", "disabled", "error", "not_found"}
+
+
+def _cache_path(track_id: str) -> Path:
+    return CACHE_DIR / (re.sub(r"[^A-Za-z0-9_.-]", "_", track_id) + ".json")
+
+
+def _save(track_id: str) -> None:
+    e = entries[track_id]
+    # Only persist stable results; "not found"/errors get retried next launch.
+    if e["lyrics"]["status"] == "ready":
+        _cache_path(track_id).write_text(json.dumps(e, ensure_ascii=False, indent=1))
+
+
+async def _translate(track_id: str) -> None:
+    e = entries[track_id]
+    lyr = e["lyrics"]
+    texts = [l["text"] for l in lyr["lines"]]
+    if lyr.get("instrumental") or not any(t.strip() for t in texts):
+        e["translation"] = {"status": "skipped"}
+        return
+    if MOCK:
+        await asyncio.sleep(1.5)  # pretend we're calling the model
+        e["translation"] = {"status": "ready", **MOCK_TRANSLATION}
+        return
+    if not translate.available():
+        e["translation"] = {"status": "disabled",
+                            "error": "Add ANTHROPIC_API_KEY to .env to enable translations."}
+        return
+    e["translation"] = {"status": "loading"}
+    try:
+        result = await translate.translate_lines(texts, e["track"]["name"], e["track"]["artist"])
+        e["translation"] = {"status": "ready", **result}
+    except Exception as ex:
+        e["translation"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+    _save(track_id)
+
+
+async def _process(track_id: str) -> None:
+    e = entries[track_id]
+    try:
+        if MOCK:
+            await asyncio.sleep(0.4)
+            found = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
+        else:
+            found = await fetch_lyrics(e["track"])
+    except Exception as ex:
+        e["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+        e["translation"] = {"status": "skipped"}
+        return
+    if not found:
+        e["lyrics"] = {"status": "not_found"}
+        e["translation"] = {"status": "skipped"}
+        return
+    e["lyrics"] = {"status": "ready", **found}
+    _save(track_id)
+    await _translate(track_id)
+
+
+def _start(track_id: str, coro_fn) -> None:
+    if (job := jobs.get(track_id)) and not job.done():
+        return
+    jobs[track_id] = asyncio.create_task(coro_fn(track_id))
+
+
+def _get_entry(track_id: str) -> dict[str, Any] | None:
+    if track_id in entries:
+        return entries[track_id]
+    path = _cache_path(track_id)
+    if path.exists():
+        entries[track_id] = e = json.loads(path.read_text())
+        # Cached lyrics but translation never finished (e.g. key added later) -> retry it
+        if e.get("translation", {}).get("status") not in ("ready", "skipped"):
+            e["translation"] = {"status": "pending"}
+            _start(track_id, _translate)
+        return e
+    track = seen_tracks.get(track_id)
+    if not track:
+        return None
+    entries[track_id] = {"track": track, "lyrics": {"status": "loading"},
+                         "translation": {"status": "pending"}}
+    _start(track_id, _process)
+    return entries[track_id]
+
+
+# ---------------------------------------------------------------- API
+
+@app.get("/api/now")
+async def now() -> dict[str, Any]:
+    info = await player.now_playing()
+    if (t := info.get("track")) and not info.get("is_ad"):
+        seen_tracks[t["id"]] = t
+    return info
+
+
+@app.get("/api/lyrics")
+async def get_lyrics(id: str) -> dict[str, Any]:
+    e = _get_entry(id)
+    if e is None:
+        raise HTTPException(404, "Unknown track; it must be playing first.")
+    done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE
+    return {**e, "done": done}
+
+
+@app.post("/api/lyrics/refresh")
+async def refresh(id: str) -> dict[str, Any]:
+    """Forget the cached result for a track and fetch again (e.g. wrong match)."""
+    track = (entries.get(id) or {}).get("track") or seen_tracks.get(id)
+    entries.pop(id, None)
+    _cache_path(id).unlink(missing_ok=True)
+    if track:
+        seen_tracks[id] = track
+    return {"ok": True}
+
+
+class Seek(BaseModel):
+    position_ms: int
+
+
+@app.post("/api/seek")
+async def seek(body: Seek) -> dict[str, bool]:
+    try:
+        await player.seek(body.position_ms)
+    except Exception as ex:
+        raise HTTPException(500, str(ex))
+    return {"ok": True}
+
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def main() -> None:
+    url = f"http://localhost:{PORT}"
+    print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}\n")
+    if os.getenv("NO_BROWSER") != "1":
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

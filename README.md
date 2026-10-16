@@ -1,0 +1,72 @@
+# Lyrics
+
+Shows live, time-synced lyrics for whatever's playing in the Spotify desktop app on your Mac, with an English translation under each line.
+
+- **Now playing:** the Spotify desktop app, read through AppleScript. No Spotify API keys or login.
+- **Lyrics:** [LRCLIB](https://lrclib.net), free with no key.
+- **Translation:** Claude, one call per song. Results are cached in `cache/`, so replays are free.
+
+## Setup
+
+```bash
+cd ~/workspace/lyrics-app
+cp .env.example .env          # then paste your ANTHROPIC_API_KEY
+uv sync
+```
+
+## Run
+
+```bash
+uv run lyrics                 # opens http://localhost:8000
+# or: uv run python -m lyrics_app
+```
+
+The first time you run it, macOS will ask whether your terminal can control Spotify. Click **Allow**. If you missed the prompt, turn it on under System Settings → Privacy & Security → Automation.
+
+To work on the UI without Spotify, use mock mode:
+
+```bash
+LYRICS_MOCK=1 uv run lyrics
+```
+
+## Using it
+
+- **Click a line** to jump to that point in the song.
+- **Timing slider**, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Double-click the value to reset it.
+- **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic.
+- **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
+- If you scroll by hand, auto-scroll pauses for 4 seconds.
+
+## How it works
+
+```
+Spotify app --AppleScript--> server.py --LRCLIB--> synced lyrics (LRC)
+                                 |------Claude----> translations (cached)
+browser <--- polls /api/now every 500ms, counts time between polls,
+             highlights the line whose timestamp has passed
+```
+
+All code lives in the `src/lyrics_app/` package:
+
+| File | What it does |
+|---|---|
+| `player.py` | AppleScript calls for now playing and seek, plus the mock player |
+| `lyrics.py` | LRCLIB lookup (exact match, then fuzzy search) and the LRC parser |
+| `translate.py` | Translates the whole song in one Claude call, keeping lines 1:1 |
+| `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
+| `static/` | The UI: plain HTML, CSS and JS, no build step |
+
+`.env` and `cache/` stay at the project root.
+
+## Settings (`.env`)
+
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | none | Required for translations. Lyrics still work without it. |
+| `TRANSLATE_MODEL` | `claude-haiku-5-5` | Use a bigger model for better translations |
+| `TARGET_LANGUAGE` | `English` | Any language works |
+| `PORT` | `8000` | |
+| `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
+| `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
+
+Lyrics are copyrighted, so keep this for personal use.

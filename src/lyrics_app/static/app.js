@@ -1,0 +1,308 @@
+// Live lyrics view: polls the local server for playback position, interpolates
+// between polls with the browser clock, and highlights the current line.
+
+const $ = (id) => document.getElementById(id);
+const scroller = $("scroller");
+const linesEl = $("lines");
+
+const POLL_MS = 500;          // how often we ask Spotify where it is
+const JITTER_MS = 250;        // ignore corrections smaller than this (avoids flicker)
+const MANUAL_SCROLL_MS = 4000; // pause auto-scroll after the user scrolls
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+const S = {
+  trackId: null,
+  base: { pos: 0, at: 0, playing: false, duration: 0 }, // last trusted sample
+  lines: [],        // [{t, text}]
+  lineEls: [],
+  synced: false,
+  active: -2,
+  offset: 0,
+  renderKey: null,
+  lyricsTimer: null,
+  userScrollUntil: 0,
+  needsRecenter: false,
+};
+
+// ------------------------------------------------------------ timing
+
+function position() {
+  const b = S.base;
+  const p = b.playing ? b.pos + (Date.now() - b.at) : b.pos;
+  return Math.max(0, b.duration ? Math.min(p, b.duration) : p);
+}
+
+function findLine(p) {
+  // index of the last line whose timestamp has passed (-1 = before first line)
+  let lo = 0, hi = S.lines.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (S.lines[mid].t <= p) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
+}
+
+// ------------------------------------------------------------ polling
+
+async function pollNow() {
+  try {
+    const r = await fetch("/api/now");
+    handleNow(await r.json());
+  } catch {
+    idle("Can’t reach the lyrics server", "Is `uv run lyrics` still running?");
+  } finally {
+    setTimeout(pollNow, POLL_MS);
+  }
+}
+
+function handleNow(info) {
+  switch (info.state) {
+    case "not_running": return idle("Spotify isn’t open", "Open Spotify and play a song.");
+    case "stopped": return idle("Nothing playing", "Press play in Spotify.");
+    case "error": return idle("Couldn’t read Spotify",
+      `${info.error} — check System Settings → Privacy & Security → Automation.`);
+  }
+  if (info.is_ad) return idle("Ad break", "Lyrics will be back after this.");
+
+  const t = info.track;
+  const playing = info.state === "playing";
+  const sampleNow = playing ? info.position_ms + (Date.now() - info.sampled_at) : info.position_ms;
+  const smooth = t.id === S.trackId && playing && S.base.playing &&
+                 Math.abs(position() - sampleNow) < JITTER_MS;
+  if (!smooth) S.base = { pos: info.position_ms, at: info.sampled_at, playing, duration: t.duration_ms };
+
+  if (t.id !== S.trackId) newTrack(t);
+}
+
+function idle(title, detail) {
+  if (S.trackId !== null || !linesEl.childElementCount) {
+    S.trackId = null;
+    clearLyrics();
+    $("title").textContent = "Lyrics";
+    $("artist").textContent = "";
+    $("art").hidden = true;
+    $("lang").hidden = true;
+    $("bg").style.backgroundImage = "";
+    $("progress-fill").style.width = "0";
+  }
+  showMessage(title, detail);
+}
+
+function newTrack(t) {
+  S.trackId = t.id;
+  S.offset = store.get(`offset:${t.id}`, 0);
+  syncOffsetUI();
+  $("title").textContent = t.name;
+  $("artist").textContent = `${t.artist} — ${t.album}`;
+  document.title = `${t.name} · Lyrics`;
+  if (t.artwork_url) {
+    $("art").src = t.artwork_url; $("art").hidden = false;
+    $("bg").style.backgroundImage = `url("${t.artwork_url}")`;
+  } else {
+    $("art").hidden = true; $("bg").style.backgroundImage = "";
+  }
+  $("lang").hidden = true;
+  clearLyrics();
+  showMessage("Finding lyrics…");
+  loadLyrics(t.id);
+}
+
+async function loadLyrics(id) {
+  clearTimeout(S.lyricsTimer);
+  let entry = null;
+  try {
+    const r = await fetch(`/api/lyrics?id=${encodeURIComponent(id)}`);
+    if (r.ok) entry = await r.json();
+  } catch {}
+  if (id !== S.trackId) return; // song changed while we were waiting
+  if (entry) render(entry);
+  if (!entry || !entry.done) S.lyricsTimer = setTimeout(() => loadLyrics(id), 1000);
+}
+
+// ------------------------------------------------------------ rendering
+
+function clearLyrics() {
+  clearTimeout(S.lyricsTimer);
+  linesEl.replaceChildren();
+  S.lines = []; S.lineEls = []; S.synced = false; S.active = -2; S.renderKey = null;
+  scroller.scrollTop = 0;
+}
+
+function showMessage(title, detail) {
+  const m = $("message");
+  m.replaceChildren();
+  if (!title) return;
+  m.append(title);
+  if (detail) { const s = document.createElement("small"); s.textContent = detail; m.append(s); }
+}
+
+function render(entry) {
+  const L = entry.lyrics, T = entry.translation;
+  const key = `${L.status}|${T.status}`;
+  if (key === S.renderKey) return;
+  S.renderKey = key;
+
+  if (L.status === "loading") return showMessage("Finding lyrics…");
+  if (L.status === "not_found") {
+    clearLyrics(); S.renderKey = key;
+    return showMessage("No lyrics found for this song", "LRCLIB doesn’t have it yet. Try ↻ Refetch later.");
+  }
+  if (L.status === "error") { S.renderKey = key; return showMessage("Couldn’t load lyrics", L.error); }
+  if (L.instrumental) return showMessage("♪ Instrumental ♪");
+  showMessage("");
+
+  // language badge
+  const lang = $("lang");
+  if (T.status === "ready" && T.language_name) {
+    lang.textContent = T.is_target_language ? T.language_name : `${T.language_name} → ${T.target_language || "English"}`;
+    lang.hidden = false;
+  } else lang.hidden = true;
+
+  S.lines = L.lines;
+  S.synced = L.synced;
+  const showTrans = T.status === "ready" && !T.is_target_language;
+
+  const frag = document.createDocumentFragment();
+  const notice = noticeText(L, T);
+  if (notice) { const n = document.createElement("div"); n.className = "notice"; n.textContent = notice; frag.append(n); }
+
+  S.lineEls = L.lines.map((line, i) => {
+    const el = document.createElement("div");
+    el.className = "line" + (line.text.trim() ? "" : " gap");
+    el.dataset.i = i;
+    const orig = document.createElement("div");
+    orig.className = "orig";
+    orig.textContent = line.text.trim() || (L.synced ? "♪ ♪ ♪" : "");
+    const roman = document.createElement("div");
+    roman.className = "roman";
+    const trans = document.createElement("div");
+    trans.className = "trans";
+    if (showTrans) {
+      const tr = (T.translations[i] || "").trim();
+      if (tr && tr.toLowerCase() !== line.text.trim().toLowerCase()) trans.textContent = tr;
+      if (T.romanized) roman.textContent = (T.romanized[i] || "").trim();
+    }
+    el.append(orig, roman, trans);
+    frag.append(el);
+    return el;
+  });
+
+  linesEl.className = L.synced ? "synced" : "unsynced";
+  linesEl.replaceChildren(frag);
+  S.active = -2; // force highlight + scroll on next frame
+}
+
+function noticeText(L, T) {
+  const parts = [];
+  if (!L.synced) parts.push("These lyrics aren’t time-synced, so there’s no live highlighting.");
+  if (T.status === "pending" || T.status === "loading") parts.push("Translating…");
+  if (T.status === "disabled" || T.status === "error") parts.push(`Translation unavailable: ${T.error}`);
+  return parts.join(" ");
+}
+
+function setActive(i) {
+  S.active = i;
+  S.lineEls.forEach((el, k) => {
+    el.classList.toggle("past", k < i);
+    el.classList.toggle("active", k === i);
+  });
+  if (Date.now() >= S.userScrollUntil) scrollToActive(true);
+}
+
+function scrollToActive(smooth) {
+  const el = S.lineEls[S.active];
+  let top = 0;
+  if (el) {
+    const er = el.getBoundingClientRect(), sr = scroller.getBoundingClientRect();
+    top = scroller.scrollTop + (er.top - sr.top) + er.height / 2 - sr.height * 0.4;
+  }
+  scroller.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+  S.needsRecenter = false;
+}
+
+function frame() {
+  if (S.trackId && S.base.duration) {
+    $("progress-fill").style.width = `${(position() / S.base.duration) * 100}%`;
+  }
+  if (S.synced && S.lines.length) {
+    const i = findLine(position() + S.offset);
+    if (i !== S.active) setActive(i);
+    else if (S.needsRecenter && Date.now() >= S.userScrollUntil) scrollToActive(true);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------ controls
+
+function syncOffsetUI() {
+  $("offset").value = S.offset;
+  const s = (S.offset / 1000).toFixed(1);
+  $("offset-label").textContent = `${S.offset > 0 ? "+" : ""}${s}s`;
+  $("offset").title = "Positive = highlight earlier, negative = later";
+}
+
+function setOffset(v) {
+  S.offset = Math.max(-3000, Math.min(3000, Math.round(v)));
+  if (S.trackId) store.set(`offset:${S.trackId}`, S.offset);
+  syncOffsetUI();
+}
+
+$("offset").addEventListener("input", (e) => setOffset(+e.target.value));
+$("offset-label").addEventListener("dblclick", () => setOffset(0));
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" && e.target.type === "range") return;
+  if (e.key === "[") setOffset(S.offset - 100);
+  if (e.key === "]") setOffset(S.offset + 100);
+  if (e.key === "t") $("show-trans").click();
+});
+
+for (const [id, cls] of [["show-trans", "hide-trans"], ["show-roman", "hide-roman"]]) {
+  const box = $(id);
+  box.checked = store.get(id, true);
+  document.body.classList.toggle(cls, !box.checked);
+  box.addEventListener("change", () => {
+    store.set(id, box.checked);
+    document.body.classList.toggle(cls, !box.checked);
+  });
+}
+
+$("refresh").addEventListener("click", async () => {
+  if (!S.trackId) return;
+  const id = S.trackId;
+  await fetch(`/api/lyrics/refresh?id=${encodeURIComponent(id)}`, { method: "POST" });
+  clearLyrics();
+  showMessage("Finding lyrics…");
+  loadLyrics(id);
+});
+
+// Click a line to jump there in the song
+linesEl.addEventListener("click", async (e) => {
+  const el = e.target.closest(".line");
+  if (!el || !S.synced) return;
+  const target = Math.max(0, S.lines[+el.dataset.i].t - S.offset);
+  S.base = { ...S.base, pos: target, at: Date.now() };
+  S.userScrollUntil = 0;
+  try {
+    await fetch("/api/seek", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ position_ms: target }),
+    });
+  } catch {}
+});
+
+// Pause auto-scroll while the user scrolls by hand
+for (const ev of ["wheel", "touchmove"]) {
+  scroller.addEventListener(ev, () => {
+    S.userScrollUntil = Date.now() + MANUAL_SCROLL_MS;
+    S.needsRecenter = true;
+  }, { passive: true });
+}
+window.addEventListener("resize", () => { if (S.active >= 0) scrollToActive(false); });
+
+pollNow();
+requestAnimationFrame(frame);
