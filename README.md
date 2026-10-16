@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing in the Spotify desktop app on your Mac, with an English translation under each line.
 
 - **Now playing:** the Spotify desktop app, read through AppleScript. No Spotify API keys or login.
-- **Lyrics:** [LRCLIB](https://lrclib.net), free with no key.
+- **Lyrics:** [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh).
 - **Translation:** Claude, one call per song. Results are cached in `cache/`, so replays are free.
 
 ## Setup
@@ -68,7 +68,7 @@ All code lives in the `src/lyrics_app/` package:
 | File | What it does |
 |---|---|
 | `player.py` | AppleScript calls for now playing and seek, plus the mock player |
-| `lyrics.py` | LRCLIB lookup (exact match, then fuzzy search) and the LRC parser |
+| `lyrics.py` | LRCLIB lookup (exact match, then fuzzy search), lyrics.ovh fallback, and the LRC parser |
 | `translate.py` | Translates the whole song in one Claude call, keeping lines 1:1 |
 | `spotify_queue.py` | Optional Spotify Web API login that finds the next queued track for prefetching |
 | `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
