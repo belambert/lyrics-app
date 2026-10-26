@@ -5,6 +5,7 @@ SpotifyPlayer talks to the Spotify desktop app on macOS through AppleScript
 device on your account. MockPlayer fakes a looping track so you can work on the
 UI without Spotify (set LYRICS_MOCK=1).
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -41,7 +42,9 @@ def _num(s: str) -> float:
 
 async def _osascript(script: str) -> str:
     proc = await asyncio.create_subprocess_exec(
-        "osascript", "-e", script,
+        "osascript",
+        "-e",
+        script,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -57,8 +60,10 @@ class SpotifyPlayer:
         try:
             out = await _osascript(NOW_PLAYING_SCRIPT)
         except Exception as e:  # permission denied, Spotify hung, etc.
-            return {"state": "error",
-                    "error": f"{e} — check System Settings → Privacy & Security → Automation."}
+            return {
+                "state": "error",
+                "error": f"{e} — check System Settings → Privacy & Security → Automation.",
+            }
         sampled_at = (started + time.time()) / 2 * 1000  # best guess of when position was read
 
         if out == "NOT_RUNNING":
@@ -111,7 +116,9 @@ class WebApiPlayer:
             if self._last is None or time.time() >= self._next_at:
                 try:
                     self._last = await spotify_api.now_playing() or {
-                        "state": "error", "error": "Not logged in to Spotify; open /spotify/login"}
+                        "state": "error",
+                        "error": "Not logged in to Spotify; open /spotify/login",
+                    }
                     self._next_at = time.time() + self.REFRESH_S
                 except spotify_api.RateLimited as e:
                     self._next_at = time.time() + e.retry_after
@@ -122,7 +129,11 @@ class WebApiPlayer:
         await spotify_api.seek(position_ms)
         # Spotify takes a moment to report the new position; until it does, trust the seek
         if self._last and "position_ms" in self._last:
-            self._last = {**self._last, "position_ms": position_ms, "sampled_at": time.time() * 1000}
+            self._last = {
+                **self._last,
+                "position_ms": position_ms,
+                "sampled_at": time.time() * 1000,
+            }
             self._next_at = time.time() + self.REFRESH_S
 
 
