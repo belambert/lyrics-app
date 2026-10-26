@@ -401,9 +401,9 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def main() -> None:
-    url = f"http://localhost:{PORT}"
+    url = PUBLIC_URL or f"http://localhost:{PORT}"
     print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
-    if HOST not in ("127.0.0.1", "localhost"):
+    if not PUBLIC_URL and HOST not in ("127.0.0.1", "localhost"):
         print(
             f"  On your phone (same Wi-Fi): http://{_lan_ip() if HOST == '0.0.0.0' else HOST}:{PORT}"
         )
