@@ -7,9 +7,12 @@ Mock: LYRICS_MOCK=1 uv run lyrics    (no Spotify needed)
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -26,7 +29,7 @@ STATIC_DIR = PKG_DIR / "static"
 load_dotenv(PROJECT_DIR / ".env")  # before importing translate, which reads env vars
 
 import uvicorn  # noqa: E402
-from fastapi import FastAPI, HTTPException  # noqa: E402
+from fastapi import FastAPI, HTTPException, Request, Response  # noqa: E402
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
@@ -40,9 +43,17 @@ PLAYER = os.getenv("PLAYER", "auto")  # auto | applescript | web-api
 HOST = os.getenv("HOST", "127.0.0.1")  # 0.0.0.0 lets other devices on your network connect
 PORT = int(os.getenv("PORT", "5972"))  # LYRC on a phone keypad
 CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
+PASSWORD = os.getenv("PASSWORD", "")
+PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")  # e.g. https://lyrics.fly.dev when hosted
+if PUBLIC_URL and not PASSWORD:
+    raise SystemExit(
+        "Set PASSWORD when PUBLIC_URL is set, or anyone can use your Spotify and API key"
+    )
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
-REDIRECT_URI = f"http://127.0.0.1:{PORT}/spotify/callback"  # Spotify requires a loopback IP
+# Spotify accepts plain http only on a loopback IP; anything else needs https
+BASE_URL = PUBLIC_URL or f"http://127.0.0.1:{PORT}"
+REDIRECT_URI = f"{BASE_URL}/spotify/callback"
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
 MAX_PREFETCH_RETRIES = 3
@@ -255,6 +266,25 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Lyrics", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    """HTTP basic auth when PASSWORD is set; browsers ask once and remember it."""
+    if PASSWORD and not _password_ok(request.headers.get("authorization", "")):
+        return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="Lyrics"'})
+    return await call_next(request)
+
+
+def _password_ok(header: str) -> bool:
+    scheme, _, encoded = header.partition(" ")
+    if scheme.lower() != "basic":
+        return False
+    try:
+        _, _, given = base64.b64decode(encoded, validate=True).decode().partition(":")
+    except (binascii.Error, UnicodeDecodeError):
+        return False
+    return secrets.compare_digest(given.encode(), PASSWORD.encode())  # any username works
+
+
 # ---------------------------------------------------------------- API
 
 
@@ -387,7 +417,7 @@ def main() -> None:
     elif not spotify_api.enabled():
         print("  Prefetch: off — set SPOTIFY_CLIENT_ID in .env to load the next song early\n")
     elif not spotify_api.logged_in():
-        print(f"  Prefetch: log in once at http://127.0.0.1:{PORT}/spotify/login\n")
+        print(f"  Prefetch: log in once at {BASE_URL}/spotify/login\n")
     else:
         print("  Prefetch: on\n")
     if os.getenv("NO_BROWSER") != "1":

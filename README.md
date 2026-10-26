@@ -116,6 +116,8 @@ All code lives in the `src/lyrics_app/` package:
 | `PLAYER` | `auto` | `auto` (Web API when logged in, else AppleScript), `applescript` or `web-api` |
 | `HOST` | `127.0.0.1` | Set to `0.0.0.0` to open the page from other devices on your network (see "On your phone") |
 | `PORT` | `5972` | "LYRC" on a phone keypad |
+| `PASSWORD` | none | Asks for this password before showing the page (any username works) |
+| `PUBLIC_URL` | none | The app's public address when hosted, e.g. `https://lyrics.fly.dev`; requires `PASSWORD` |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
 
@@ -123,8 +125,6 @@ All code lives in the `src/lyrics_app/` package:
 
 Hosting in the cloud (Fly.io):
 
-- [ ] Password-protect the page, since a public URL exposes playback, seeking and translation spend
-- [ ] `PUBLIC_URL` setting for the Spotify redirect URI, which is hard-coded to `127.0.0.1`
 - [ ] Dockerfile and `fly.toml`, with a volume for `cache/` and scale-to-zero
 - [ ] Deploy to Fly from GitHub Actions on pushes to `main`, once lint and tests pass
 
