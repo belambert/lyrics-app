@@ -112,4 +112,21 @@ All code lives in the `src/lyrics_app/` package:
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
 
+## To do
+
+Hosting in the cloud (Fly.io):
+
+- [ ] Password-protect the page, since a public URL exposes playback, seeking and translation spend
+- [ ] `PUBLIC_URL` setting for the Spotify redirect URI, which is hard-coded to `127.0.0.1`
+- [ ] Dockerfile and `fly.toml`, with a volume for `cache/` and scale-to-zero
+- [ ] GitHub Actions: lint and tests, plus a deploy to Fly on pushes to `main` once they pass
+- [ ] A basic test suite
+
+On the phone:
+
+- [ ] Keep the screen awake with the Wake Lock API (needs HTTPS)
+- [ ] Touch buttons for the translation toggle and timing, which are keyboard-only now
+- [ ] Web app manifest so it can be added to the home screen
+- [ ] Tailscale as a private alternative to opening the server to the whole Wi-Fi
+
 Lyrics are copyrighted, so keep this for personal use.
