@@ -53,6 +53,16 @@ To work on the UI without Spotify, use mock mode:
 LYRICS_MOCK=1 uv run lyrics
 ```
 
+### On your phone
+
+To open the page from your phone on the same Wi-Fi, let the server accept connections from your network:
+
+    HOST=0.0.0.0 uv run lyrics
+
+Or put `HOST=0.0.0.0` in `.env`. The terminal prints the address to open on your phone, like `http://10.0.0.206:5972`. If macOS asks whether Python can accept incoming connections, click **Allow**. With the Spotify login set up, the lyrics follow music playing on the phone itself.
+
+Anyone on your Wi-Fi can open the page too. There's no password, so only do this on networks you trust. The Spotify login has to happen on the Mac, at `http://127.0.0.1:5972/spotify/login`, because that's the only address Spotify accepts.
+
 ## Using it
 
 - **Click a line** to jump to that point in the song.
@@ -97,6 +107,7 @@ All code lives in the `src/lyrics_app/` package:
 | `TARGET_LANGUAGE` | `English` | Any language works |
 | `SPOTIFY_CLIENT_ID` | none | Turns on the Spotify login: any device, plus prefetching (see above) |
 | `PLAYER` | `auto` | `auto` (Web API when logged in, else AppleScript), `applescript` or `web-api` |
+| `HOST` | `127.0.0.1` | Set to `0.0.0.0` to open the page from other devices on your network (see "On your phone") |
 | `PORT` | `5972` | "LYRC" on a phone keypad |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |

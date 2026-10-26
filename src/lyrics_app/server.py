@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import re
+import socket
 import threading
 import time
 import webbrowser
@@ -35,6 +36,7 @@ from .player import MockPlayer, SpotifyPlayer, WebApiPlayer  # noqa: E402
 
 MOCK = os.getenv("LYRICS_MOCK") == "1"
 PLAYER = os.getenv("PLAYER", "auto")  # auto | applescript | web-api
+HOST = os.getenv("HOST", "127.0.0.1")  # 0.0.0.0 lets other devices on your network connect
 PORT = int(os.getenv("PORT", "5972"))  # LYRC on a phone keypad
 CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -351,6 +353,8 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 def main() -> None:
     url = f"http://localhost:{PORT}"
     print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
+    if HOST not in ("127.0.0.1", "localhost"):
+        print(f"  On your phone (same Wi-Fi): http://{_lan_ip() if HOST == '0.0.0.0' else HOST}:{PORT}")
     if not MOCK:
         web = isinstance(_player(), WebApiPlayer)
         print(f"  Now playing: {'Spotify Web API (any device)' if web else 'Spotify desktop app'}")
@@ -366,4 +370,11 @@ def main() -> None:
         print("  Prefetch: on\n")
     if os.getenv("NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+
+
+def _lan_ip() -> str:
+    """This machine's address on the local network. Connecting a UDP socket sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
