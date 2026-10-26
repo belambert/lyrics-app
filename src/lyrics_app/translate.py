@@ -6,6 +6,7 @@ Two ways to reach Claude (TRANSLATE_BACKEND):
               you're logged in with there, e.g. your Claude Pro/Max subscription.
   auto        api if ANTHROPIC_API_KEY is set, else claude-cli if `claude` is installed
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -53,6 +54,7 @@ Rules:
 
 # ------------------------------------------------------------ backend selection
 
+
 def _claude_path() -> str | None:
     return shutil.which(CLAUDE_BIN)
 
@@ -81,6 +83,7 @@ def unavailable_reason() -> str:
 
 # ------------------------------------------------------------ backends
 
+
 async def _call_api(prompt: str) -> tuple[str, str]:
     from anthropic import AsyncAnthropic
 
@@ -96,13 +99,19 @@ async def _call_api(prompt: str) -> tuple[str, str]:
 async def _call_claude_cli(prompt: str) -> tuple[str, str]:
     """One tool-free `claude -p` call using your own Claude Code login."""
     cmd = [
-        _claude_path() or CLAUDE_BIN, "-p",
-        "--model", CLI_MODEL,
-        "--output-format", "json",
-        "--system-prompt", SYSTEM,
-        "--tools", "",                 # pure text completion, no tool use
-        "--setting-sources", "user",   # ignore any project CLAUDE.md / settings
-        "--strict-mcp-config",         # don't start MCP servers
+        _claude_path() or CLAUDE_BIN,
+        "-p",
+        "--model",
+        CLI_MODEL,
+        "--output-format",
+        "json",
+        "--system-prompt",
+        SYSTEM,
+        "--tools",
+        "",  # pure text completion, no tool use
+        "--setting-sources",
+        "user",  # ignore any project CLAUDE.md / settings
+        "--strict-mcp-config",  # don't start MCP servers
     ]
     env = dict(os.environ)
     env.pop("ANTHROPIC_API_KEY", None)  # make Claude Code use your login, not a key from .env
@@ -136,6 +145,7 @@ async def _call_claude_cli(prompt: str) -> tuple[str, str]:
 
 
 # ------------------------------------------------------------ translation
+
 
 def _extract_json(text: str) -> dict[str, Any]:
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())

@@ -2,6 +2,7 @@
 
 Falls back to plain lyrics from lyrics.ovh when LRCLIB doesn't have the song.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -64,9 +65,11 @@ def _pick_best(results: list[dict], duration_s: float) -> dict | None:
     candidates = [r for r in results if _has_lyrics(r)]
     if not candidates:
         return None
+
     def score(r: dict) -> tuple:
         diff = abs((r.get("duration") or 0) - duration_s)
         return (diff > 5, not r.get("syncedLyrics"), diff)  # close length first, then synced
+
     best = min(candidates, key=score)
     return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
 
@@ -92,12 +95,16 @@ async def _fetch_lrclib(track: dict[str, Any]) -> dict[str, Any] | None:
     ) as client:
         data = None
         # 1) exact lookup (fast, best match when metadata lines up)
-        r = await _get(client, "get", {
-            "track_name": track["name"],
-            "artist_name": track["artist"],
-            "album_name": track["album"],
-            "duration": round(duration_s),
-        })
+        r = await _get(
+            client,
+            "get",
+            {
+                "track_name": track["name"],
+                "artist_name": track["artist"],
+                "album_name": track["album"],
+                "duration": round(duration_s),
+            },
+        )
         if r.status_code == 200 and _has_lyrics(r.json()):
             data = r.json()
 
@@ -116,10 +123,18 @@ async def _fetch_lrclib(track: dict[str, Any]) -> dict[str, Any] | None:
     if data.get("instrumental"):
         return {"synced": False, "instrumental": True, "lines": [], "source_id": data.get("id")}
     if data.get("syncedLyrics"):
-        return {"synced": True, "instrumental": False,
-                "lines": parse_lrc(data["syncedLyrics"]), "source_id": data.get("id")}
-    return {"synced": False, "instrumental": False,
-            "lines": parse_plain(data["plainLyrics"]), "source_id": data.get("id")}
+        return {
+            "synced": True,
+            "instrumental": False,
+            "lines": parse_lrc(data["syncedLyrics"]),
+            "source_id": data.get("id"),
+        }
+    return {
+        "synced": False,
+        "instrumental": False,
+        "lines": parse_plain(data["plainLyrics"]),
+        "source_id": data.get("id"),
+    }
 
 
 def _clean_ovh(text: str) -> str:
@@ -137,14 +152,20 @@ async def _fetch_ovh(track: dict[str, Any]) -> dict[str, Any] | None:
         async with httpx.AsyncClient(
             timeout=15, headers={"User-Agent": USER_AGENT}, follow_redirects=True
         ) as client:
-            r = await client.get(f"{LYRICS_OVH}/{quote(track['artist'], safe='')}/{quote(title, safe='')}")
+            r = await client.get(
+                f"{LYRICS_OVH}/{quote(track['artist'], safe='')}/{quote(title, safe='')}"
+            )
         text = _clean_ovh(r.json().get("lyrics") or "") if r.status_code == 200 else ""
     except (httpx.HTTPError, ValueError):
         return None
     if not text:
         return None
-    return {"synced": False, "instrumental": False, "lines": parse_plain(text),
-            "source": "lyrics.ovh"}
+    return {
+        "synced": False,
+        "instrumental": False,
+        "lines": parse_plain(text),
+        "source": "lyrics.ovh",
+    }
 
 
 async def fetch_lyrics(track: dict[str, Any]) -> dict[str, Any] | None:
@@ -193,11 +214,13 @@ MOCK_TRANSLATION = {
         "and the streetlights tell what I keep quiet",
         "I walk alone down the avenue",
         "with your name tucked in my pocket",
-        "", "Oh, the night is in no hurry",
+        "",
+        "Oh, the night is in no hurry",
         "the coffee goes cold on the table",
         "if you come back tomorrow with the breeze",
         "I'll leave the door ajar",
-        "", "The city slowly goes dark",
+        "",
+        "The city slowly goes dark",
         "and I'm learning how to wait",
         "",
     ],

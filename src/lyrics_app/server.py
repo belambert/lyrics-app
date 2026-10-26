@@ -3,6 +3,7 @@
 Run:  uv run lyrics                  (then open http://localhost:5972)
 Mock: LYRICS_MOCK=1 uv run lyrics    (no Spotify needed)
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -19,8 +20,8 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-PKG_DIR = Path(__file__).resolve().parent          # src/lyrics_app
-PROJECT_DIR = PKG_DIR.parents[1]                   # repo root (holds .env and cache/)
+PKG_DIR = Path(__file__).resolve().parent  # src/lyrics_app
+PROJECT_DIR = PKG_DIR.parents[1]  # repo root (holds .env and cache/)
 STATIC_DIR = PKG_DIR / "static"
 load_dotenv(PROJECT_DIR / ".env")  # before importing translate, which reads env vars
 
@@ -43,9 +44,9 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 REDIRECT_URI = f"http://127.0.0.1:{PORT}/spotify/callback"  # Spotify requires a loopback IP
 PREFETCH_EVERY_S = 10
-RETRY_FAILED_AFTER_S = 60   # how long a failed prefetch waits before trying again
+RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
 MAX_PREFETCH_RETRIES = 3
-VIEWER_IDLE_S = 60          # prefetch only while a page has polled this recently
+VIEWER_IDLE_S = 60  # prefetch only while a page has polled this recently
 
 spotify_api.configure(CACHE_DIR)
 players = {"mock": MockPlayer(), "applescript": SpotifyPlayer(), "web-api": WebApiPlayer()}
@@ -57,7 +58,7 @@ entries: dict[str, dict[str, Any]] = {}
 seen_tracks: dict[str, dict[str, Any]] = {}  # metadata from /api/now, needed for lookups
 jobs: dict[str, asyncio.Task] = {}
 upcoming_id: str | None = None  # next track in the Spotify queue, set by the prefetch loop
-current_id: str | None = None   # track last seen playing, to notice when a new one starts
+current_id: str | None = None  # track last seen playing, to notice when a new one starts
 prefetch_retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries so far]
 last_viewed = 0.0  # when a page last polled /api/now
 
@@ -137,9 +138,11 @@ def _start(track_id: str, coro_fn) -> None:
 def _translation_unusable(e: dict[str, Any]) -> bool:
     """A 'ready' translation with nothing in it: a bad model reply that got cached earlier."""
     t = e.get("translation", {})
-    return (t.get("status") == "ready"
-            and any(l["text"].strip() for l in e["lyrics"]["lines"])
-            and not any((s or "").strip() for s in t.get("translations", [])))
+    return (
+        t.get("status") == "ready"
+        and any(l["text"].strip() for l in e["lyrics"]["lines"])
+        and not any((s or "").strip() for s in t.get("translations", []))
+    )
 
 
 def _get_entry(track_id: str) -> dict[str, Any] | None:
@@ -150,15 +153,21 @@ def _get_entry(track_id: str) -> dict[str, Any] | None:
         entries[track_id] = e = json.loads(path.read_text())
         # Cached lyrics but translation never finished (e.g. key added later) or came back
         # empty -> retry it
-        if e.get("translation", {}).get("status") not in ("ready", "skipped") or _translation_unusable(e):
+        if e.get("translation", {}).get("status") not in (
+            "ready",
+            "skipped",
+        ) or _translation_unusable(e):
             e["translation"] = {"status": "pending"}
             _start(track_id, _translate)
         return e
     track = seen_tracks.get(track_id)
     if not track:
         return None
-    entries[track_id] = {"track": track, "lyrics": {"status": "loading"},
-                         "translation": {"status": "pending"}}
+    entries[track_id] = {
+        "track": track,
+        "lyrics": {"status": "loading"},
+        "translation": {"status": "pending"},
+    }
     _start(track_id, _process)
     return entries[track_id]
 
@@ -248,6 +257,7 @@ app = FastAPI(title="Lyrics", lifespan=lifespan)
 
 # ---------------------------------------------------------------- API
 
+
 @app.get("/api/now")
 async def now() -> dict[str, Any]:
     global current_id, last_viewed
@@ -302,10 +312,17 @@ async def set_custom_lyrics(id: str, body: CustomLyrics) -> dict[str, bool]:
         lines = parse_plain(text)
     if job := jobs.pop(id, None):  # drop any lookup/translation still running for the old text
         job.cancel()
-    entries[id] = {"track": track,
-                   "lyrics": {"status": "ready", "synced": synced, "instrumental": False,
-                              "lines": lines, "source": "manual"},
-                   "translation": {"status": "pending"}}
+    entries[id] = {
+        "track": track,
+        "lyrics": {
+            "status": "ready",
+            "synced": synced,
+            "instrumental": False,
+            "lines": lines,
+            "source": "manual",
+        },
+        "translation": {"status": "pending"},
+    }
     _save(id)
     _start(id, _translate)
     return {"ok": True}
@@ -339,8 +356,10 @@ async def spotify_callback(code: str = "", state: str = "", error: str = "") -> 
         await spotify_api.finish_login(code, state, REDIRECT_URI)
     except Exception as ex:
         raise HTTPException(400, f"Spotify login failed: {ex}")
-    return HTMLResponse("<h3>Connected to Spotify.</h3><p>Lyrics now follow any of your "
-                        "devices, and upcoming songs are prefetched. You can close this tab.</p>")
+    return HTMLResponse(
+        "<h3>Connected to Spotify.</h3><p>Lyrics now follow any of your "
+        "devices, and upcoming songs are prefetched. You can close this tab.</p>"
+    )
 
 
 @app.get("/")
@@ -355,7 +374,9 @@ def main() -> None:
     url = f"http://localhost:{PORT}"
     print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
     if HOST not in ("127.0.0.1", "localhost"):
-        print(f"  On your phone (same Wi-Fi): http://{_lan_ip() if HOST == '0.0.0.0' else HOST}:{PORT}")
+        print(
+            f"  On your phone (same Wi-Fi): http://{_lan_ip() if HOST == '0.0.0.0' else HOST}:{PORT}"
+        )
     if not MOCK:
         web = isinstance(_player(), WebApiPlayer)
         print(f"  Now playing: {'Spotify Web API (any device)' if web else 'Spotify desktop app'}")

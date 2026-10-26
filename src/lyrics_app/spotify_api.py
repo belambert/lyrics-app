@@ -5,6 +5,7 @@ the token in the cache folder. It's optional: without SPOTIFY_CLIENT_ID the app
 reads the desktop app through AppleScript instead and can't fetch lyrics ahead
 of time.
 """
+
 from __future__ import annotations
 
 import base64
@@ -51,15 +52,21 @@ def authorize_url(redirect_uri: str) -> str:
     state = secrets.token_urlsafe(16)
     _verifiers[state] = verifier
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
-    return AUTH_URL + "?" + urlencode({
-        "client_id": CLIENT_ID,
-        "response_type": "code",
-        "redirect_uri": redirect_uri,
-        "scope": SCOPES,
-        "state": state,
-        "code_challenge_method": "S256",
-        "code_challenge": challenge.decode(),
-    })
+    return (
+        AUTH_URL
+        + "?"
+        + urlencode(
+            {
+                "client_id": CLIENT_ID,
+                "response_type": "code",
+                "redirect_uri": redirect_uri,
+                "scope": SCOPES,
+                "state": state,
+                "code_challenge_method": "S256",
+                "code_challenge": challenge.decode(),
+            }
+        )
+    )
 
 
 def _store(data: dict[str, Any]) -> None:
@@ -86,12 +93,14 @@ async def finish_login(code: str, state: str, redirect_uri: str) -> None:
     verifier = _verifiers.pop(state, None)
     if verifier is None:
         raise ValueError("Unknown or expired login attempt; start again at /spotify/login.")
-    await _token_request({
-        "grant_type": "authorization_code",
-        "code": code,
-        "redirect_uri": redirect_uri,
-        "code_verifier": verifier,
-    })
+    await _token_request(
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        }
+    )
 
 
 async def _access_token() -> str | None:
@@ -100,8 +109,9 @@ async def _access_token() -> str | None:
         return None
     if _token["expires_at"] - 60 < time.time():
         try:
-            await _token_request({"grant_type": "refresh_token",
-                                  "refresh_token": _token["refresh_token"]})
+            await _token_request(
+                {"grant_type": "refresh_token", "refresh_token": _token["refresh_token"]}
+            )
         except httpx.HTTPStatusError:  # revoked or expired: log in again
             _token = None
             if _token_path:
@@ -122,7 +132,9 @@ async def now_playing() -> dict[str, Any] | None:
     r = await _call("GET", "/currently-playing")
     if r is None:
         return None
-    sampled_at = (started + time.time()) / 2 * 1000  # Spotify's own timestamp is when playback last changed
+    sampled_at = (
+        (started + time.time()) / 2 * 1000
+    )  # Spotify's own timestamp is when playback last changed
     if r.status_code == 204:
         return {"state": "stopped"}
     r.raise_for_status()
@@ -146,8 +158,10 @@ async def seek(position_ms: int) -> None:
     if r is None:
         raise RuntimeError("Not logged in to Spotify")
     if r.status_code == 403:  # free account, or a login from before seeking needed this scope
-        raise RuntimeError("Spotify refused to seek: it needs Premium, and you may need to "
-                           "log in again at /spotify/login")
+        raise RuntimeError(
+            "Spotify refused to seek: it needs Premium, and you may need to "
+            "log in again at /spotify/login"
+        )
     r.raise_for_status()
 
 
@@ -171,8 +185,9 @@ async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
     if not token:
         return None
     async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.request(method, API_URL + path, params=params,
-                                 headers={"Authorization": f"Bearer {token}"})
+        r = await client.request(
+            method, API_URL + path, params=params, headers={"Authorization": f"Bearer {token}"}
+        )
     if r.status_code == 429:
         raise RateLimited(float(r.headers.get("Retry-After", 5)))
     return r
