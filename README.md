@@ -72,6 +72,13 @@ Anyone on your Wi-Fi can open the page too. There's no password, so only do this
 - **✎ Paste lyrics** replaces the lyrics for the current song with text you paste, for songs no database has or when the match is wrong. Plain text works, and so does LRC with `[01:23.45]` timestamps, which gives live highlighting. Pasted lyrics are translated and cached like any others. ↻ Refetch discards them and looks the song up online again.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
 
+## Development
+
+    uv run pytest
+    uv run black src tests && uv run isort src tests
+
+Tests run in mock mode, so they don't need Spotify, Claude or a `.env`. GitHub Actions runs the same lint and tests on pull requests and pushes to `main`.
+
 ## How it works
 
 ```
@@ -119,8 +126,7 @@ Hosting in the cloud (Fly.io):
 - [ ] Password-protect the page, since a public URL exposes playback, seeking and translation spend
 - [ ] `PUBLIC_URL` setting for the Spotify redirect URI, which is hard-coded to `127.0.0.1`
 - [ ] Dockerfile and `fly.toml`, with a volume for `cache/` and scale-to-zero
-- [ ] GitHub Actions: lint and tests, plus a deploy to Fly on pushes to `main` once they pass
-- [ ] A basic test suite
+- [ ] Deploy to Fly from GitHub Actions on pushes to `main`, once lint and tests pass
 
 On the phone:
 
