@@ -82,6 +82,14 @@ Then, in the Spotify dashboard, add `https://lyrics-belambert.fly.dev/spotify/ca
 
 Saved lyrics, translations and the Spotify login live on the volume, so they survive restarts and deploys. Use `fly logs` to see what the app is doing.
 
+### Deploying from GitHub
+
+Every push to `main` runs lint and tests, then deploys to Fly if they pass. To turn it on, create a deploy token and add it to the repo as an Actions secret named `FLY_API_TOKEN` (Settings → Secrets and variables → Actions):
+
+    fly tokens create deploy -a lyrics-belambert
+
+Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token.
+
 ## Using it
 
 - **Click a line** to jump to that point in the song.
@@ -144,7 +152,9 @@ All code lives in the `src/lyrics_app/` package:
 
 Hosting in the cloud (Fly.io):
 
-- [ ] Deploy to Fly from GitHub Actions on pushes to `main`, once lint and tests pass
+- [ ] Create the Fly app, volume and secrets, and deploy (see "Hosting on Fly.io")
+- [ ] Add the Fly redirect URI in the Spotify dashboard and log in once
+- [ ] Add `FLY_API_TOKEN` to the GitHub repo to turn on deploys from `main`
 
 On the phone:
 
