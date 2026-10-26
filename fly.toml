@@ -1,0 +1,22 @@
+# Fly.io app names are global; change both lines below if this one is taken.
+app = "lyrics-belambert"
+
+[env]
+  PUBLIC_URL = "https://lyrics-belambert.fly.dev"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # stop when nobody's watching; the next visit starts it again in a few seconds
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+# saved lyrics, translations and the Spotify login survive restarts and deploys
+[[mounts]]
+  source = "lyrics_cache"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
