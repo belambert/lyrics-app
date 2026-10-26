@@ -96,8 +96,7 @@ function handleNow(info) {
   switch (info.state) {
     case "not_running": return idle("Spotify isn’t open", "Open Spotify and play a song.");
     case "stopped": return idle("Nothing playing", "Press play in Spotify.");
-    case "error": return idle("Couldn’t read Spotify",
-      `${info.error} — check System Settings → Privacy & Security → Automation.`);
+    case "error": return idle("Couldn’t read Spotify", info.error);
   }
   if (info.is_ad) return idle("Ad break", "Lyrics will be back after this.");
 

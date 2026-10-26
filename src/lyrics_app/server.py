@@ -31,9 +31,10 @@ from pydantic import BaseModel  # noqa: E402
 
 from . import spotify_api, translate  # noqa: E402
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc, parse_plain  # noqa: E402
-from .player import MockPlayer, SpotifyPlayer  # noqa: E402
+from .player import MockPlayer, SpotifyPlayer, WebApiPlayer  # noqa: E402
 
 MOCK = os.getenv("LYRICS_MOCK") == "1"
+PLAYER = os.getenv("PLAYER", "auto")  # auto | applescript | web-api
 PORT = int(os.getenv("PORT", "5972"))  # LYRC on a phone keypad
 CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,9 @@ MAX_PREFETCH_RETRIES = 3
 VIEWER_IDLE_S = 60          # prefetch only while a page has polled this recently
 
 spotify_api.configure(CACHE_DIR)
-player = MockPlayer() if MOCK else SpotifyPlayer()
+players = {"mock": MockPlayer(), "applescript": SpotifyPlayer(), "web-api": WebApiPlayer()}
+if PLAYER not in ("auto", "applescript", "web-api"):
+    raise SystemExit(f"PLAYER must be auto, applescript or web-api, not {PLAYER!r}")
 
 # track_id -> {"track", "lyrics", "translation"}; mirrors cache/*.json
 entries: dict[str, dict[str, Any]] = {}
@@ -57,6 +60,15 @@ prefetch_retries: dict[str, list[float]] = {}  # track_id -> [last attempt time,
 last_viewed = 0.0  # when a page last polled /api/now
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
+
+
+def _player() -> MockPlayer | SpotifyPlayer | WebApiPlayer:
+    """Checked per call, so logging in to Spotify takes effect without a restart."""
+    if MOCK:
+        return players["mock"]
+    if PLAYER == "auto":
+        return players["web-api" if spotify_api.logged_in() else "applescript"]
+    return players[PLAYER]
 
 
 def _cache_path(track_id: str) -> Path:
@@ -238,7 +250,7 @@ app = FastAPI(title="Lyrics", lifespan=lifespan)
 async def now() -> dict[str, Any]:
     global current_id, last_viewed
     last_viewed = time.time()
-    info = await player.now_playing()
+    info = await _player().now_playing()
     current = (info.get("track") or {}).get("id")
     if (t := info.get("track")) and not info.get("is_ad"):
         seen_tracks[t["id"]] = t
@@ -303,7 +315,7 @@ class Seek(BaseModel):
 @app.post("/api/seek")
 async def seek(body: Seek) -> dict[str, bool]:
     try:
-        await player.seek(body.position_ms)
+        await _player().seek(body.position_ms)
     except Exception as ex:
         raise HTTPException(500, str(ex))
     return {"ok": True}
@@ -324,8 +336,8 @@ async def spotify_callback(code: str = "", state: str = "", error: str = "") -> 
         await spotify_api.finish_login(code, state, REDIRECT_URI)
     except Exception as ex:
         raise HTTPException(400, f"Spotify login failed: {ex}")
-    return HTMLResponse("<h3>Connected to Spotify.</h3><p>Upcoming songs will now be "
-                        "prefetched. You can close this tab.</p>")
+    return HTMLResponse("<h3>Connected to Spotify.</h3><p>Lyrics now follow any of your "
+                        "devices, and upcoming songs are prefetched. You can close this tab.</p>")
 
 
 @app.get("/")
@@ -339,6 +351,9 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 def main() -> None:
     url = f"http://localhost:{PORT}"
     print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
+    if not MOCK:
+        web = isinstance(_player(), WebApiPlayer)
+        print(f"  Now playing: {'Spotify Web API (any device)' if web else 'Spotify desktop app'}")
     which = translate.backend()
     print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}")
     if MOCK:

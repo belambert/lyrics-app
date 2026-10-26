@@ -1,9 +1,9 @@
-"""Finds the next track in your Spotify queue via the Spotify Web API.
+"""Talks to the Spotify Web API: what's playing on any device, seeking, and the queue.
 
-The desktop app's AppleScript interface can't see the queue, so this logs in
-once with the PKCE flow (needs only a client ID, no secret) and keeps the
-token in the cache folder. It's optional: without SPOTIFY_CLIENT_ID the app
-works as before, it just can't fetch lyrics ahead of time.
+Logs in once with the PKCE flow (needs only a client ID, no secret) and keeps
+the token in the cache folder. It's optional: without SPOTIFY_CLIENT_ID the app
+reads the desktop app through AppleScript instead and can't fetch lyrics ahead
+of time.
 """
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ from urllib.parse import urlencode
 import httpx
 
 CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "").strip()
-SCOPES = "user-read-playback-state user-read-currently-playing"
+SCOPES = "user-read-playback-state user-read-currently-playing user-modify-playback-state"
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
-QUEUE_URL = "https://api.spotify.com/v1/me/player/queue"
+API_URL = "https://api.spotify.com/v1/me/player"
 
 _verifiers: dict[str, str] = {}  # state -> PKCE code verifier, for logins in flight
 _token: dict[str, Any] | None = None
@@ -110,19 +110,75 @@ async def _access_token() -> str | None:
     return _token["access_token"]
 
 
+class RateLimited(Exception):
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(f"Spotify rate limit; retry in {retry_after:.0f}s")
+        self.retry_after = retry_after
+
+
+async def now_playing() -> dict[str, Any] | None:
+    """What's playing on any of your devices, shaped like player.py's results. None if logged out."""
+    started = time.time()
+    r = await _call("GET", "/currently-playing")
+    if r is None:
+        return None
+    sampled_at = (started + time.time()) / 2 * 1000  # Spotify's own timestamp is when playback last changed
+    if r.status_code == 204:
+        return {"state": "stopped"}
+    r.raise_for_status()
+
+    data = r.json()
+    if data.get("currently_playing_type") == "ad":
+        return {"state": "playing", "is_ad": True, "track": None}
+    if not data.get("item") or data["item"].get("type") != "track":  # podcasts, or between tracks
+        return {"state": "stopped"}
+    return {
+        "state": "playing" if data["is_playing"] else "paused",
+        "is_ad": False,
+        "track": _track(data["item"]),
+        "position_ms": data.get("progress_ms") or 0,
+        "sampled_at": sampled_at,
+    }
+
+
+async def seek(position_ms: int) -> None:
+    r = await _call("PUT", "/seek", position_ms=max(0, position_ms))
+    if r is None:
+        raise RuntimeError("Not logged in to Spotify")
+    if r.status_code == 403:  # free account, or a login from before seeking needed this scope
+        raise RuntimeError("Spotify refused to seek: it needs Premium, and you may need to "
+                           "log in again at /spotify/login")
+    r.raise_for_status()
+
+
 async def next_track() -> dict[str, Any] | None:
     """The track that will play next, shaped like player.py's track dicts."""
-    token = await _access_token()
-    if not token:
+    try:
+        r = await _call("GET", "/queue")
+    except RateLimited:
         return None
-    async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.get(QUEUE_URL, headers={"Authorization": f"Bearer {token}"})
-    if r.status_code != 200:  # 204 = nothing playing; 429/5xx = try again next poll
+    if r is None or r.status_code != 200:  # 204 = nothing playing; 5xx = try again next poll
         return None
     queue = r.json().get("queue") or []
     t = queue[0] if queue else None
     if not t or t.get("type") != "track":  # skip podcast episodes and ads
         return None
+    return _track(t)
+
+
+async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
+    token = await _access_token()
+    if not token:
+        return None
+    async with httpx.AsyncClient(timeout=10) as client:
+        r = await client.request(method, API_URL + path, params=params,
+                                 headers={"Authorization": f"Bearer {token}"})
+    if r.status_code == 429:
+        raise RateLimited(float(r.headers.get("Retry-After", 5)))
+    return r
+
+
+def _track(t: dict[str, Any]) -> dict[str, Any]:
     images = t["album"].get("images") or []
     return {
         "id": t["uri"],

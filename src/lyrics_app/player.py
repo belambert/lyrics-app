@@ -1,7 +1,8 @@
 """Reads what Spotify is playing.
 
 SpotifyPlayer talks to the Spotify desktop app on macOS through AppleScript
-(no API keys or login). MockPlayer fakes a looping track so you can work on the
+(no API keys or login). WebApiPlayer asks the Spotify Web API, which sees every
+device on your account. MockPlayer fakes a looping track so you can work on the
 UI without Spotify (set LYRICS_MOCK=1).
 """
 from __future__ import annotations
@@ -9,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import time
 from typing import Any
+
+from . import spotify_api
 
 SEP = "\x1f"  # ASCII unit separator: safe to split on, never in track names
 
@@ -54,7 +57,8 @@ class SpotifyPlayer:
         try:
             out = await _osascript(NOW_PLAYING_SCRIPT)
         except Exception as e:  # permission denied, Spotify hung, etc.
-            return {"state": "error", "error": str(e)}
+            return {"state": "error",
+                    "error": f"{e} — check System Settings → Privacy & Security → Automation."}
         sampled_at = (started + time.time()) / 2 * 1000  # best guess of when position was read
 
         if out == "NOT_RUNNING":
@@ -90,6 +94,36 @@ class SpotifyPlayer:
     async def seek(self, position_ms: int) -> None:
         secs = max(0.0, position_ms / 1000)
         await _osascript(f'tell application "Spotify" to set player position to {secs:.3f}')
+
+
+class WebApiPlayer:
+    """Playback on any of your devices, via the Spotify Web API."""
+
+    REFRESH_S = 2  # pages poll every 500ms and extrapolate; Spotify would rate-limit that
+
+    def __init__(self) -> None:
+        self._last: dict[str, Any] | None = None
+        self._next_at = 0.0
+        self._lock = asyncio.Lock()  # several open pages share one request
+
+    async def now_playing(self) -> dict[str, Any]:
+        async with self._lock:
+            if self._last is None or time.time() >= self._next_at:
+                try:
+                    self._last = await spotify_api.now_playing() or {
+                        "state": "error", "error": "Not logged in to Spotify; open /spotify/login"}
+                    self._next_at = time.time() + self.REFRESH_S
+                except spotify_api.RateLimited as e:
+                    self._next_at = time.time() + e.retry_after
+                    self._last = self._last or {"state": "error", "error": str(e)}
+            return self._last
+
+    async def seek(self, position_ms: int) -> None:
+        await spotify_api.seek(position_ms)
+        # Spotify takes a moment to report the new position; until it does, trust the seek
+        if self._last and "position_ms" in self._last:
+            self._last = {**self._last, "position_ms": position_ms, "sampled_at": time.time() * 1000}
+            self._next_at = time.time() + self.REFRESH_S
 
 
 class MockPlayer:
