@@ -42,6 +42,7 @@ REDIRECT_URI = f"http://127.0.0.1:{PORT}/spotify/callback"  # Spotify requires a
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60   # how long a failed prefetch waits before trying again
 MAX_PREFETCH_RETRIES = 3
+VIEWER_IDLE_S = 60          # prefetch only while a page has polled this recently
 
 spotify_queue.configure(CACHE_DIR)
 player = MockPlayer() if MOCK else SpotifyPlayer()
@@ -53,6 +54,7 @@ jobs: dict[str, asyncio.Task] = {}
 upcoming_id: str | None = None  # next track in the Spotify queue, set by the prefetch loop
 current_id: str | None = None   # track last seen playing, to notice when a new one starts
 prefetch_retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries so far]
+last_viewed = 0.0  # when a page last polled /api/now
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
@@ -193,6 +195,9 @@ async def _prefetch_loop() -> None:
     """Look up lyrics + translation for the next queued track before it starts."""
     global upcoming_id
     while True:
+        if time.time() - last_viewed > VIEWER_IDLE_S:  # nobody watching: don't spend translations
+            await asyncio.sleep(PREFETCH_EVERY_S)
+            continue
         try:
             nxt = await spotify_queue.next_track()
             upcoming_id = nxt["id"] if nxt else None
@@ -231,7 +236,8 @@ app = FastAPI(title="Lyrics", lifespan=lifespan)
 
 @app.get("/api/now")
 async def now() -> dict[str, Any]:
-    global current_id
+    global current_id, last_viewed
+    last_viewed = time.time()
     info = await player.now_playing()
     current = (info.get("track") or {}).get("id")
     if (t := info.get("track")) and not info.get("is_ad"):

@@ -29,7 +29,7 @@ Spotify's AppleScript interface can't see your queue, so loading the next song's
 2. Put the app's client ID in `.env` as `SPOTIFY_CLIENT_ID`. There's no client secret to manage.
 3. Run `uv run lyrics`, then open `http://127.0.0.1:5972/spotify/login` once and approve. The login is saved in `cache/`.
 
-Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts.
+Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts. This only happens while the lyrics page is open, so songs you play without watching don't use up translations.
 
 ## Run
 
