@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse  # no
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
-from . import spotify_queue, translate  # noqa: E402
+from . import spotify_api, translate  # noqa: E402
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc, parse_plain  # noqa: E402
 from .player import MockPlayer, SpotifyPlayer  # noqa: E402
 
@@ -44,7 +44,7 @@ RETRY_FAILED_AFTER_S = 60   # how long a failed prefetch waits before trying aga
 MAX_PREFETCH_RETRIES = 3
 VIEWER_IDLE_S = 60          # prefetch only while a page has polled this recently
 
-spotify_queue.configure(CACHE_DIR)
+spotify_api.configure(CACHE_DIR)
 player = MockPlayer() if MOCK else SpotifyPlayer()
 
 # track_id -> {"track", "lyrics", "translation"}; mirrors cache/*.json
@@ -199,7 +199,7 @@ async def _prefetch_loop() -> None:
             await asyncio.sleep(PREFETCH_EVERY_S)
             continue
         try:
-            nxt = await spotify_queue.next_track()
+            nxt = await spotify_api.next_track()
             upcoming_id = nxt["id"] if nxt else None
             if nxt:
                 tid = nxt["id"]
@@ -222,7 +222,7 @@ async def _prefetch_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = None
-    if not MOCK and spotify_queue.enabled():
+    if not MOCK and spotify_api.enabled():
         task = asyncio.create_task(_prefetch_loop())
     yield
     if task:
@@ -311,9 +311,9 @@ async def seek(body: Seek) -> dict[str, bool]:
 
 @app.get("/spotify/login")
 async def spotify_login() -> RedirectResponse:
-    if not spotify_queue.enabled():
+    if not spotify_api.enabled():
         raise HTTPException(400, "Set SPOTIFY_CLIENT_ID in .env first.")
-    return RedirectResponse(spotify_queue.authorize_url(REDIRECT_URI))
+    return RedirectResponse(spotify_api.authorize_url(REDIRECT_URI))
 
 
 @app.get("/spotify/callback")
@@ -321,7 +321,7 @@ async def spotify_callback(code: str = "", state: str = "", error: str = "") -> 
     if error or not code:
         raise HTTPException(400, f"Spotify login failed: {error or 'no code returned'}")
     try:
-        await spotify_queue.finish_login(code, state, REDIRECT_URI)
+        await spotify_api.finish_login(code, state, REDIRECT_URI)
     except Exception as ex:
         raise HTTPException(400, f"Spotify login failed: {ex}")
     return HTMLResponse("<h3>Connected to Spotify.</h3><p>Upcoming songs will now be "
@@ -343,9 +343,9 @@ def main() -> None:
     print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}")
     if MOCK:
         print("  Prefetch: off (mock mode)\n")
-    elif not spotify_queue.enabled():
+    elif not spotify_api.enabled():
         print("  Prefetch: off — set SPOTIFY_CLIENT_ID in .env to load the next song early\n")
-    elif not spotify_queue.logged_in():
+    elif not spotify_api.logged_in():
         print(f"  Prefetch: log in once at http://127.0.0.1:{PORT}/spotify/login\n")
     else:
         print("  Prefetch: on\n")
