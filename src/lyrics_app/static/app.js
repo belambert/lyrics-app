@@ -102,10 +102,11 @@ function handleNow(info) {
 
   const t = info.track;
   const playing = info.state === "playing";
-  const sampleNow = playing ? info.position_ms + (Date.now() - info.sampled_at) : info.position_ms;
+  const at = info.sampled_at + (Date.now() - info.server_time);  // server clock -> ours
+  const sampleNow = playing ? info.position_ms + (Date.now() - at) : info.position_ms;
   const smooth = t.id === S.trackId && playing && S.base.playing &&
                  Math.abs(position() - sampleNow) < JITTER_MS;
-  if (!smooth) S.base = { pos: info.position_ms, at: info.sampled_at, playing, duration: t.duration_ms };
+  if (!smooth) S.base = { pos: info.position_ms, at, playing, duration: t.duration_ms };
 
   if (t.id !== S.trackId) newTrack(t);
 }
