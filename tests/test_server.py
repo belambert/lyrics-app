@@ -31,3 +31,11 @@ def test_lyrics_load_for_the_playing_track(client):
 
 def test_unknown_track_is_404(client):
     assert client.get("/api/lyrics", params={"id": "nope"}).status_code == 404
+
+
+def test_password(client, monkeypatch):
+    monkeypatch.setattr(server, "PASSWORD", "hunter2")
+    assert client.get("/").status_code == 401
+    assert client.get("/", auth=("any", "wrong")).status_code == 401
+    assert client.get("/", headers={"Authorization": "Basic %%%"}).status_code == 401
+    assert client.get("/", auth=("any", "hunter2")).status_code == 200

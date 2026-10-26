@@ -5,5 +5,7 @@ import tempfile
 os.environ.update(
     LYRICS_MOCK="1",
     CACHE_DIR=tempfile.mkdtemp(),
+    PASSWORD="",
+    PUBLIC_URL="",
     PLAYER="auto",
 )
