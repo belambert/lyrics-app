@@ -259,7 +259,8 @@ async def now() -> dict[str, Any]:
         if current != current_id:  # a new song started: give a failed prefetch another go
             current_id = current
             _retry_failed(current)
-    return {**info, "next_status": _next_status(current)}
+    # the page's clock (say, a phone's) may disagree with ours; this lets it convert sampled_at
+    return {**info, "next_status": _next_status(current), "server_time": time.time() * 1000}
 
 
 @app.get("/api/lyrics")
