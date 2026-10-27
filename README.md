@@ -63,6 +63,33 @@ Or put `HOST=0.0.0.0` in `.env`. The terminal prints the address to open on your
 
 Anyone on your Wi-Fi can open the page too. There's no password, so only do this on networks you trust. The Spotify login has to happen on the Mac, at `http://127.0.0.1:5972/spotify/login`, because that's the only address Spotify accepts.
 
+## Hosting on Fly.io
+
+The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. Hosted, it reads playback from the Spotify Web API and translates with your API key, since the Claude Code login only exists on your Mac. The app stops when nobody's watching and starts again on the next visit.
+
+One-time setup:
+
+    brew install flyctl
+    fly auth login
+    fly apps create lyrics-belambert
+    fly volumes create lyrics_cache --size 1 -a lyrics-belambert
+    fly secrets set -a lyrics-belambert PASSWORD=... ANTHROPIC_API_KEY=... SPOTIFY_CLIENT_ID=...
+    fly deploy --ha=false
+
+App names are global, so if `lyrics-belambert` is taken, pick another and change `app` and `PUBLIC_URL` in `fly.toml` to match. `fly volumes create` asks which region to use; pick the one nearest you. `--ha=false` keeps it to one machine, which the app needs because it keeps its state in memory.
+
+Then, in the Spotify dashboard, add `https://lyrics-belambert.fly.dev/spotify/callback` as a redirect URI next to the local one. Open `https://lyrics-belambert.fly.dev/spotify/login` once and approve. The browser asks for the password first; any username works.
+
+Saved lyrics, translations and the Spotify login live on the volume, so they survive restarts and deploys. Use `fly logs` to see what the app is doing.
+
+### Deploying from GitHub
+
+Every push to `main` runs lint and tests, then deploys to Fly if they pass. To turn it on, create a deploy token and add it to the repo as an Actions secret named `FLY_API_TOKEN` (Settings → Secrets and variables → Actions):
+
+    fly tokens create deploy -a lyrics-belambert
+
+Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token.
+
 ## Using it
 
 - **Click a line** to jump to that point in the song.
@@ -116,6 +143,8 @@ All code lives in the `src/lyrics_app/` package:
 | `PLAYER` | `auto` | `auto` (Web API when logged in, else AppleScript), `applescript` or `web-api` |
 | `HOST` | `127.0.0.1` | Set to `0.0.0.0` to open the page from other devices on your network (see "On your phone") |
 | `PORT` | `5972` | "LYRC" on a phone keypad |
+| `PASSWORD` | none | Asks for this password before showing the page (any username works) |
+| `PUBLIC_URL` | none | The app's public address when hosted, e.g. `https://lyrics.fly.dev`; requires `PASSWORD` |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
 
@@ -123,10 +152,9 @@ All code lives in the `src/lyrics_app/` package:
 
 Hosting in the cloud (Fly.io):
 
-- [ ] Password-protect the page, since a public URL exposes playback, seeking and translation spend
-- [ ] `PUBLIC_URL` setting for the Spotify redirect URI, which is hard-coded to `127.0.0.1`
-- [ ] Dockerfile and `fly.toml`, with a volume for `cache/` and scale-to-zero
-- [ ] Deploy to Fly from GitHub Actions on pushes to `main`, once lint and tests pass
+- [ ] Create the Fly app, volume and secrets, and deploy (see "Hosting on Fly.io")
+- [ ] Add the Fly redirect URI in the Spotify dashboard and log in once
+- [ ] Add `FLY_API_TOKEN` to the GitHub repo to turn on deploys from `main`
 
 On the phone:
 
