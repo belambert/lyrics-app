@@ -102,6 +102,7 @@ function handleNow(info) {
 
   const t = info.track;
   const playing = info.state === "playing";
+  keepAwake(playing);
   const at = info.sampled_at + (Date.now() - info.server_time);  // server clock -> ours
   const sampleNow = playing ? info.position_ms + (Date.now() - at) : info.position_ms;
   const smooth = t.id === S.trackId && playing && S.base.playing &&
@@ -112,6 +113,7 @@ function handleNow(info) {
 }
 
 function idle(title, detail) {
+  keepAwake(false);
   if (S.trackId !== null || !linesEl.childElementCount) {
     S.trackId = null;
     clearLyrics();
@@ -154,6 +156,33 @@ async function loadLyrics(id) {
   if (id !== S.trackId) return; // song changed while we were waiting
   if (entry) render(entry);
   if (!entry || !entry.done) S.lyricsTimer = setTimeout(() => loadLyrics(id), 1000);
+}
+
+// ------------------------------------------------------------ wake lock
+
+// Keep a phone's screen on while a song plays. Browsers drop the lock whenever the page
+// is hidden, so each poll asks again; that's a no-op while we still hold it.
+const wake = { want: false, lock: null, pending: false };
+
+async function keepAwake(on) {
+  if (!navigator.wakeLock) return;  // older browsers, or plain http
+  wake.want = on;
+  if (!on) {
+    wake.lock?.release();
+    wake.lock = null;
+    return;
+  }
+  if ((wake.lock && !wake.lock.released) || wake.pending || document.hidden) return;
+  wake.pending = true;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    if (wake.want) wake.lock = lock;
+    else lock.release();  // playback stopped while we waited
+  } catch {
+    // refused, e.g. in battery saver; the next poll tries again
+  } finally {
+    wake.pending = false;
+  }
 }
 
 // ------------------------------------------------------------ rendering
