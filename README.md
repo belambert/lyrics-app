@@ -93,11 +93,12 @@ Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD`
 ## Using it
 
 - **Click a line** to jump to that point in the song.
-- **Timing slider**, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Double-click the value to reset it.
+- **Timing slider**, the − and + buttons, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Click or tap the value to reset it.
 - **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic.
 - **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
 - **✎ Paste lyrics** replaces the lyrics for the current song with text you paste, for songs no database has or when the match is wrong. Plain text works, and so does LRC with `[01:23.45]` timestamps, which gives live highlighting. Pasted lyrics are translated and cached like any others. ↻ Refetch discards them and looks the song up online again.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
+- On a phone, the screen stays on while a song is playing. This needs HTTPS (or `localhost`), so it works on the hosted app but not over plain `http://` on your Wi-Fi.
 
 ## Development
 
@@ -150,17 +151,9 @@ All code lives in the `src/lyrics_app/` package:
 
 ## To do
 
-Hosting in the cloud (Fly.io):
-
-- [ ] Create the Fly app, volume and secrets, and deploy (see "Hosting on Fly.io")
-- [ ] Add the Fly redirect URI in the Spotify dashboard and log in once
-- [ ] Add `FLY_API_TOKEN` to the GitHub repo to turn on deploys from `main`
-
 On the phone:
 
-- [ ] Keep the screen awake with the Wake Lock API (needs HTTPS)
-- [ ] Touch buttons for the translation toggle and timing, which are keyboard-only now
-- [ ] Web app manifest so it can be added to the home screen
+- [ ] Web app manifest so it can be added to the home screen (check that iPhones remember the password there)
 - [ ] Tailscale as a private alternative to opening the server to the whole Wi-Fi
 
 Lyrics are copyrighted, so keep this for personal use.
