@@ -8,6 +8,7 @@ const linesEl = $("lines");
 const POLL_MS = 500;          // how often we ask Spotify where it is
 const JITTER_MS = 250;        // ignore corrections smaller than this (avoids flicker)
 const MANUAL_SCROLL_MS = 4000; // pause auto-scroll after the user scrolls
+const OFFSET_STEP_MS = 100;   // one tap of − / +, or one press of [ / ]
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -354,13 +355,18 @@ function setOffset(v) {
 }
 
 $("offset").addEventListener("input", (e) => setOffset(+e.target.value));
-$("offset-label").addEventListener("dblclick", () => setOffset(0));
+$("offset-down").addEventListener("click", () => setOffset(S.offset - OFFSET_STEP_MS));
+$("offset-up").addEventListener("click", () => setOffset(S.offset + OFFSET_STEP_MS));
+$("offset-label").addEventListener("click", (e) => {
+  e.preventDefault();  // a click in the label would otherwise focus the slider
+  setOffset(0);
+});
 
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type === "range") return;
   if (e.target.tagName === "TEXTAREA" || pasteDialog.open) return; // typing lyrics, not shortcuts
-  if (e.key === "[") setOffset(S.offset - 100);
-  if (e.key === "]") setOffset(S.offset + 100);
+  if (e.key === "[") setOffset(S.offset - OFFSET_STEP_MS);
+  if (e.key === "]") setOffset(S.offset + OFFSET_STEP_MS);
   if (e.key === "t") $("show-trans").click();
 });
 
