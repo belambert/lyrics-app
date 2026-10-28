@@ -138,7 +138,8 @@ footer {
 footer:hover, footer:focus-within { opacity: 1; }
 .offset { display: flex; align-items: center; gap: 8px; }
 .offset input { width: 160px; accent-color: var(--accent); }
-#offset-label { font-variant-numeric: tabular-nums; min-width: 44px; }
+#offset-label { font-variant-numeric: tabular-nums; min-width: 44px; cursor: pointer; }
+.offset .step { margin-left: 0; padding: 2px 11px; line-height: 1.2; }
 .toggle { display: flex; align-items: center; gap: 5px; cursor: pointer; }
 .toggle input { accent-color: var(--accent); }
 .toggle[hidden] { display: none; }
@@ -175,6 +176,8 @@ button:disabled { opacity: 0.5; cursor: default; }
   header, footer { padding-left: 16px; padding-right: 16px; }
   main { padding: 0 16px; }
   .actions { margin-left: 0; }
+  .offset input { width: 96px; }
+  .offset .step { padding: 6px 14px; }  /* finger-sized */
 }
 
 @media (prefers-reduced-motion: reduce) {

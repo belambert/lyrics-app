@@ -33,8 +33,10 @@
   <footer>
     <label class="offset" title="Shortcut: [ and ]">
       <span>Timing</span>
+      <button type="button" id="offset-down" class="step" aria-label="Highlight later">−</button>
       <input id="offset" type="range" min="-3000" max="3000" step="50" value="0">
-      <output id="offset-label">0.0s</output>
+      <button type="button" id="offset-up" class="step" aria-label="Highlight earlier">+</button>
+      <output id="offset-label" title="Tap to reset">0.0s</output>
     </label>
     <label class="toggle"><input id="show-trans" type="checkbox" checked> Translation</label>
     <label class="toggle"><input id="show-roman" type="checkbox" checked> Romanization</label>
