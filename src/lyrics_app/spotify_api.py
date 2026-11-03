@@ -180,6 +180,18 @@ async def next_track() -> dict[str, Any] | None:
     return _track(t)
 
 
+async def shuffling() -> bool:
+    """Whether shuffle is on, in which case /queue often doesn't match what plays next."""
+    try:
+        r = await _call("GET", "")
+    except RateLimited:
+        return True  # unknown; assume the guess is unreliable
+    if r is None or r.status_code != 200:
+        return False
+    d = r.json()
+    return bool(d.get("shuffle_state") or d.get("smart_shuffle"))
+
+
 async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
     token = await _access_token()
     if not token:
