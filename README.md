@@ -124,6 +124,7 @@ All code lives in the `src/lyrics_app/` package:
 | `player.py` | Now playing and seek, through AppleScript or the Web API, plus the mock player |
 | `lyrics.py` | LRCLIB lookup (exact match, then fuzzy search), lyrics.ovh fallback, and the LRC parser |
 | `translate.py` | Translates the whole song in one model call, keeping lines 1:1 |
+| `prompts/` | The translation prompts, as text files with `$placeholders` |
 | `spotify_api.py` | Optional Spotify Web API login, now playing on any device, seek, and the next queued track |
 | `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
 | `static/` | The UI: plain HTML, CSS and JS, no build step |

@@ -1,0 +1,20 @@
+Song: "$title" by $artist
+
+Translate each numbered lyric line below into natural $target.
+
+Lines:
+$numbered
+
+Reply with ONLY a JSON object, no markdown fences:
+{
+  "language_code": "<ISO 639-1 code of the song's main language>",
+  "language_name": "<that language's English name>",
+  "is_target_language": <true if the song is already mostly in $target>,
+  "translations": [<exactly $n strings, one per numbered line, same order>],
+  "romanized": <null, OR exactly $n strings romanizing each line if the song uses a non-Latin script such as Japanese, Korean, Chinese, Cyrillic, Arabic, Hebrew, Greek, Thai or Devanagari>
+}
+
+Rules:
+- Never merge, split, skip or reorder lines. Line i of your output must translate line i of the input.
+- Keep the song's register (slang stays casual, poetic stays poetic). Use context from the whole song.
+- Lines already in $target (or untranslatable vocalizations like "oh oh") are copied unchanged.

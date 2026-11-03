@@ -15,6 +15,8 @@ import os
 import re
 import shutil
 import tempfile
+from pathlib import Path
+from string import Template
 from typing import Any
 
 import httpx
@@ -26,33 +28,9 @@ CLI_MODEL = os.getenv("CLAUDE_CLI_MODEL", "haiku")  # Claude Code model alias or
 CLAUDE_BIN = os.getenv("CLAUDE_BIN", "claude")
 TARGET = os.getenv("TARGET_LANGUAGE", "English")
 
-SYSTEM = (
-    "You are a skilled literary translator of song lyrics. You translate meaning, "
-    "tone and imagery naturally rather than word-for-word, and you always keep the "
-    "exact line structure you are given. You reply with JSON only."
-)
-
-PROMPT = """Song: "{title}" by {artist}
-
-Translate each numbered lyric line below into natural {target}.
-
-Lines:
-{numbered}
-
-Reply with ONLY a JSON object, no markdown fences:
-{{
-  "language_code": "<ISO 639-1 code of the song's main language>",
-  "language_name": "<that language's English name>",
-  "is_target_language": <true if the song is already mostly in {target}>,
-  "translations": [<exactly {n} strings, one per numbered line, same order>],
-  "romanized": <null, OR exactly {n} strings romanizing each line if the song uses a non-Latin script such as Japanese, Korean, Chinese, Cyrillic, Arabic, Hebrew, Greek, Thai or Devanagari>
-}}
-
-Rules:
-- Never merge, split, skip or reorder lines. Line i of your output must translate line i of the input.
-- Keep the song's register (slang stays casual, poetic stays poetic). Use context from the whole song.
-- Lines already in {target} (or untranslatable vocalizations like "oh oh") are copied unchanged.
-"""
+PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+SYSTEM = (PROMPTS_DIR / "system.txt").read_text().strip()
+PROMPT = Template((PROMPTS_DIR / "translate.txt").read_text())  # $placeholders, see translate_lines
 
 
 # ------------------------------------------------------------ backend selection
@@ -187,7 +165,9 @@ async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str
     idx = [i for i, l in enumerate(lines) if l.strip()]  # only send non-empty lines
     src = [lines[i] for i in idx]
     numbered = "\n".join(f"{k + 1}. {l}" for k, l in enumerate(src))
-    prompt = PROMPT.format(title=title, artist=artist, target=TARGET, numbered=numbered, n=len(src))
+    prompt = PROMPT.substitute(
+        title=title, artist=artist, target=TARGET, numbered=numbered, n=len(src)
+    )
 
     data: dict[str, Any] = {}
     for _ in range(2):  # models occasionally reply with JSON that's empty or the wrong length
