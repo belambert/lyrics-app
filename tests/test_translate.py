@@ -30,7 +30,7 @@ def upper_casing(req: httpx.Request) -> httpx.Response:
 
 def test_auto_prefers_openrouter(monkeypatch):
     fake_openrouter(monkeypatch, upper_casing)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(translate, "_claude_path", lambda: "/usr/bin/claude")
     assert translate.backend() == "openrouter"
 
 
