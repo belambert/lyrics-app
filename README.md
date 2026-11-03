@@ -4,7 +4,7 @@ Shows live, time-synced lyrics for whatever's playing on Spotify, with an Englis
 
 - **Now playing:** the Spotify desktop app on your Mac, read through AppleScript with no login. If you log in to the Spotify Web API (optional, see below), it follows any of your devices instead.
 - **Lyrics:** [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh).
-- **Translation:** one model call per song, through OpenRouter or Claude. Results are cached in `cache/`, so replays are free.
+- **Translation:** one model call per song, through OpenRouter (an open-weight model by default) or your Claude Code login. Results are cached in `cache/`, so replays are free.
 
 ## Setup
 
@@ -14,11 +14,10 @@ cp .env.example .env
 uv sync
 ```
 
-Translations need access to a model, in one of three ways:
+Translations need access to a model, in one of two ways:
 
-- **OpenRouter:** put `OPENROUTER_API_KEY` in `.env`. It defaults to `google/gemini-3.8-flash`; set `OPENROUTER_MODEL` to any model ID on [OpenRouter](https://openrouter.ai/models).
-- **An Anthropic API key:** put `ANTHROPIC_API_KEY` in `.env`. It's billed to your Anthropic API account.
-- **Your Claude Code login (no API key):** if [Claude Code](https://code.claude.com) is installed and you're logged in (run `claude` once), leave both keys out of `.env`. The app runs `claude -p` behind the scenes, so it counts against your Claude plan's usage.
+- **OpenRouter:** put `OPENROUTER_API_KEY` in `.env`. It defaults to the open-weight `z-ai/glm-5.3`; set `OPENROUTER_MODEL` to any model ID on [OpenRouter](https://openrouter.ai/models).
+- **Your Claude Code login (no API key):** if [Claude Code](https://code.claude.com) is installed and you're logged in (run `claude` once), leave `OPENROUTER_API_KEY` out of `.env`. The app runs `claude -p` behind the scenes, so it counts against your Claude plan's usage.
 
 With the default `TRANSLATE_BACKEND=auto`, the app uses the first of these that's set up, in that order. The terminal prints which one it picked when the app starts.
 
@@ -66,7 +65,7 @@ Anyone on your Wi-Fi can open the page too. There's no password, so only do this
 
 ## Hosting on Fly.io
 
-The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. Hosted, it reads playback from the Spotify Web API and translates with your OpenRouter or Anthropic API key, since the Claude Code login only exists on your Mac. The app stops when nobody's watching and starts again on the next visit.
+The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. Hosted, it reads playback from the Spotify Web API and translates with your OpenRouter key, since the Claude Code login only exists on your Mac. The app stops when nobody's watching and starts again on the next visit.
 
 One-time setup:
 
@@ -135,11 +134,9 @@ All code lives in the `src/lyrics_app/` package:
 
 | Variable | Default | |
 |---|---|---|
-| `TRANSLATE_BACKEND` | `auto` | `auto`, `openrouter`, `api` (Anthropic API key) or `claude-cli` (your Claude Code login) |
+| `TRANSLATE_BACKEND` | `auto` | `auto`, `openrouter` or `claude-cli` (your Claude Code login) |
 | `OPENROUTER_API_KEY` | none | Used by the `openrouter` backend. Lyrics work without any translation backend. |
-| `OPENROUTER_MODEL` | `google/gemini-3.8-flash` | Model for the `openrouter` backend |
-| `ANTHROPIC_API_KEY` | none | Used by the `api` backend |
-| `TRANSLATE_MODEL` | `claude-haiku-5-5` | Model for the `api` backend |
+| `OPENROUTER_MODEL` | `z-ai/glm-5.3` | Model for the `openrouter` backend |
 | `CLAUDE_CLI_MODEL` | `haiku` | Model alias or ID for the `claude-cli` backend |
 | `CLAUDE_BIN` | `claude` | Path to Claude Code, if it isn't on your PATH |
 | `TARGET_LANGUAGE` | `English` | Any language works |

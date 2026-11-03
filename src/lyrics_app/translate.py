@@ -1,8 +1,7 @@
-"""Translates a whole song in one Claude call, keeping lines aligned 1:1.
+"""Translates a whole song in one model call, keeping lines aligned 1:1.
 
-Three ways to reach a model (TRANSLATE_BACKEND):
+Two ways to reach a model (TRANSLATE_BACKEND):
   openrouter  OpenRouter with OPENROUTER_API_KEY, any model it hosts
-  api         Anthropic API with ANTHROPIC_API_KEY
   claude-cli  Runs your installed Claude Code (`claude -p`), so it uses whatever
               you're logged in with there, e.g. your Claude Pro/Max subscription.
   auto        the first of those that's configured, in that order
@@ -21,9 +20,8 @@ from typing import Any
 import httpx
 
 BACKEND = os.getenv("TRANSLATE_BACKEND", "auto").strip().lower()
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemini-3.8-flash")
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "z-ai/glm-5.3")
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-API_MODEL = os.getenv("TRANSLATE_MODEL", "claude-haiku-5-5")
 CLI_MODEL = os.getenv("CLAUDE_CLI_MODEL", "haiku")  # Claude Code model alias or full ID
 CLAUDE_BIN = os.getenv("CLAUDE_BIN", "claude")
 TARGET = os.getenv("TARGET_LANGUAGE", "English")
@@ -68,7 +66,6 @@ def backend() -> str | None:
     """Which backend will be used, or None if nothing is configured."""
     ready = {
         "openrouter": bool(os.getenv("OPENROUTER_API_KEY")),
-        "api": bool(os.getenv("ANTHROPIC_API_KEY")),
         "claude-cli": bool(_claude_path()),
     }
     if BACKEND in ("claude", "cli"):
@@ -85,11 +82,9 @@ def available() -> bool:
 def unavailable_reason() -> str:
     if BACKEND == "openrouter":
         return "TRANSLATE_BACKEND=openrouter but OPENROUTER_API_KEY isn't set in .env."
-    if BACKEND == "api":
-        return "TRANSLATE_BACKEND=api but ANTHROPIC_API_KEY isn't set in .env."
     if BACKEND in ("claude-cli", "claude", "cli"):
         return f"Couldn't find Claude Code (`{CLAUDE_BIN}`) on your PATH."
-    return "Add OPENROUTER_API_KEY or ANTHROPIC_API_KEY to .env, or install Claude Code and log in."
+    return "Add OPENROUTER_API_KEY to .env, or install Claude Code and log in."
 
 
 # ------------------------------------------------------------ backends
@@ -116,18 +111,6 @@ async def _call_openrouter(prompt: str) -> tuple[str, str]:
     return data["choices"][0]["message"].get("content") or "", data.get("model", OPENROUTER_MODEL)
 
 
-async def _call_api(prompt: str) -> tuple[str, str]:
-    from anthropic import AsyncAnthropic
-
-    msg = await AsyncAnthropic().messages.create(
-        model=API_MODEL,
-        max_tokens=8000,
-        system=SYSTEM,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    return "".join(b.text for b in msg.content if b.type == "text"), API_MODEL
-
-
 async def _call_claude_cli(prompt: str) -> tuple[str, str]:
     """One tool-free `claude -p` call using your own Claude Code login."""
     cmd = [
@@ -146,7 +129,7 @@ async def _call_claude_cli(prompt: str) -> tuple[str, str]:
         "--strict-mcp-config",  # don't start MCP servers
     ]
     env = dict(os.environ)
-    env.pop("ANTHROPIC_API_KEY", None)  # make Claude Code use your login, not a key from .env
+    env.pop("ANTHROPIC_API_KEY", None)  # make Claude Code use your login, not a stray key
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
@@ -176,7 +159,7 @@ async def _call_claude_cli(prompt: str) -> tuple[str, str]:
     return str(data.get("result", "")), f"claude-cli:{CLI_MODEL}"
 
 
-CALLS = {"openrouter": _call_openrouter, "api": _call_api, "claude-cli": _call_claude_cli}
+CALLS = {"openrouter": _call_openrouter, "claude-cli": _call_claude_cli}
 
 
 # ------------------------------------------------------------ translation
