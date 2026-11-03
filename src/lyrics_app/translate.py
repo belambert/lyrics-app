@@ -1,10 +1,11 @@
 """Translates a whole song in one Claude call, keeping lines aligned 1:1.
 
-Two ways to reach Claude (TRANSLATE_BACKEND):
-  api         Anthropic API with ANTHROPIC_API_KEY (fastest)
+Three ways to reach a model (TRANSLATE_BACKEND):
+  openrouter  OpenRouter with OPENROUTER_API_KEY, any model it hosts
+  api         Anthropic API with ANTHROPIC_API_KEY
   claude-cli  Runs your installed Claude Code (`claude -p`), so it uses whatever
               you're logged in with there, e.g. your Claude Pro/Max subscription.
-  auto        api if ANTHROPIC_API_KEY is set, else claude-cli if `claude` is installed
+  auto        the first of those that's configured, in that order
 """
 
 from __future__ import annotations
@@ -17,7 +18,11 @@ import shutil
 import tempfile
 from typing import Any
 
+import httpx
+
 BACKEND = os.getenv("TRANSLATE_BACKEND", "auto").strip().lower()
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "google/gemini-3.8-flash")
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 API_MODEL = os.getenv("TRANSLATE_MODEL", "claude-haiku-5-5")
 CLI_MODEL = os.getenv("CLAUDE_CLI_MODEL", "haiku")  # Claude Code model alias or full ID
 CLAUDE_BIN = os.getenv("CLAUDE_BIN", "claude")
@@ -61,12 +66,16 @@ def _claude_path() -> str | None:
 
 def backend() -> str | None:
     """Which backend will be used, or None if nothing is configured."""
-    has_key = bool(os.getenv("ANTHROPIC_API_KEY"))
-    if BACKEND == "api":
-        return "api" if has_key else None
-    if BACKEND in ("claude-cli", "claude", "cli"):
-        return "claude-cli" if _claude_path() else None
-    return "api" if has_key else ("claude-cli" if _claude_path() else None)
+    ready = {
+        "openrouter": bool(os.getenv("OPENROUTER_API_KEY")),
+        "api": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "claude-cli": bool(_claude_path()),
+    }
+    if BACKEND in ("claude", "cli"):
+        return "claude-cli" if ready["claude-cli"] else None
+    if BACKEND in ready:
+        return BACKEND if ready[BACKEND] else None
+    return next((b for b, ok in ready.items() if ok), None)
 
 
 def available() -> bool:
@@ -74,14 +83,37 @@ def available() -> bool:
 
 
 def unavailable_reason() -> str:
+    if BACKEND == "openrouter":
+        return "TRANSLATE_BACKEND=openrouter but OPENROUTER_API_KEY isn't set in .env."
     if BACKEND == "api":
         return "TRANSLATE_BACKEND=api but ANTHROPIC_API_KEY isn't set in .env."
     if BACKEND in ("claude-cli", "claude", "cli"):
         return f"Couldn't find Claude Code (`{CLAUDE_BIN}`) on your PATH."
-    return "Add ANTHROPIC_API_KEY to .env, or install Claude Code and log in."
+    return "Add OPENROUTER_API_KEY or ANTHROPIC_API_KEY to .env, or install Claude Code and log in."
 
 
 # ------------------------------------------------------------ backends
+
+
+async def _call_openrouter(prompt: str) -> tuple[str, str]:
+    async with httpx.AsyncClient(timeout=180) as client:
+        r = await client.post(
+            OPENROUTER_URL,
+            headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
+            json={
+                "model": OPENROUTER_MODEL,
+                "max_tokens": 8000,
+                "messages": [
+                    {"role": "system", "content": SYSTEM},
+                    {"role": "user", "content": prompt},
+                ],
+            },
+        )
+    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    if r.is_error or "error" in data:
+        detail = (data.get("error") or {}).get("message") or r.text
+        raise RuntimeError(f"OpenRouter: {detail[:300]}")
+    return data["choices"][0]["message"].get("content") or "", data.get("model", OPENROUTER_MODEL)
 
 
 async def _call_api(prompt: str) -> tuple[str, str]:
@@ -144,6 +176,9 @@ async def _call_claude_cli(prompt: str) -> tuple[str, str]:
     return str(data.get("result", "")), f"claude-cli:{CLI_MODEL}"
 
 
+CALLS = {"openrouter": _call_openrouter, "api": _call_api, "claude-cli": _call_claude_cli}
+
+
 # ------------------------------------------------------------ translation
 
 
@@ -173,7 +208,7 @@ async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str
 
     data: dict[str, Any] = {}
     for _ in range(2):  # models occasionally reply with JSON that's empty or the wrong length
-        text, model = await (_call_api(prompt) if which == "api" else _call_claude_cli(prompt))
+        text, model = await CALLS[which](prompt)
         try:
             data = _extract_json(text)
         except ValueError:  # no JSON, or invalid JSON

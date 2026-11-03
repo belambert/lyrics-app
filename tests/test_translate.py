@@ -1,0 +1,49 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from lyrics_app import translate
+
+
+def fake_openrouter(monkeypatch, handler):
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        translate.httpx,
+        "AsyncClient",
+        lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
+    )
+    monkeypatch.setattr(translate, "BACKEND", "auto")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+
+
+def upper_casing(req: httpx.Request) -> httpx.Response:
+    """Translates by upper-casing each numbered line."""
+    body = json.loads(req.content)
+    prompt = body["messages"][1]["content"]
+    lines = [l.split(". ", 1)[1] for l in prompt.splitlines() if l[:1].isdigit()]
+    reply = {"language_code": "es", "translations": [l.upper() for l in lines], "romanized": None}
+    msg = {"content": json.dumps(reply)}
+    return httpx.Response(200, json={"model": body["model"], "choices": [{"message": msg}]})
+
+
+def test_auto_prefers_openrouter(monkeypatch):
+    fake_openrouter(monkeypatch, upper_casing)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    assert translate.backend() == "openrouter"
+
+
+def test_openrouter_translation_keeps_blank_lines(monkeypatch):
+    fake_openrouter(monkeypatch, upper_casing)
+    out = asyncio.run(translate.translate_lines(["hola", "", "adiós"], "Song", "Artist"))
+    assert out["translations"] == ["HOLA", "", "ADIÓS"]
+    assert out["model"] == translate.OPENROUTER_MODEL
+
+
+def test_openrouter_errors_are_reported(monkeypatch):
+    fake_openrouter(
+        monkeypatch, lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
+    )
+    with pytest.raises(RuntimeError, match="No credits"):
+        asyncio.run(translate._call_openrouter("hi"))
