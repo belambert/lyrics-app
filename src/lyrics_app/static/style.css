@@ -182,6 +182,26 @@ button:disabled { opacity: 0.5; cursor: default; }
   .offset .step { padding: 6px 14px; }  /* finger-sized */
 }
 
+/* phone in landscape: little height to spare, so each bar becomes one short row */
+@media (orientation: landscape) and (max-height: 500px) {
+  header { gap: 10px; padding-top: 6px; padding-bottom: 6px; }
+  #art { width: 32px; height: 32px; border-radius: 4px; }
+  .meta { display: flex; align-items: baseline; gap: 10px; }
+  #title { font-size: 15px; flex: 0 1 auto; }
+  #artist {
+    font-size: 13px; margin-top: 0; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  header, footer { padding-left: 16px; padding-right: 16px; }
+  footer { gap: 6px 12px; padding-top: 4px; padding-bottom: 8px; }
+  .offset > span, .actions .lbl { display: none; }
+  .offset { gap: 6px; }
+  .offset input { width: 90px; }
+  .offset .step { padding: 4px 12px; }
+  .actions button { padding: 4px 11px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .line, .orig, .trans { transition: none; }
   .spinner { animation: none; }
