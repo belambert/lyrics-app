@@ -71,6 +71,7 @@ jobs: dict[str, asyncio.Task] = {}
 upcoming_id: str | None = None  # next track in the Spotify queue, set by the prefetch loop
 current_id: str | None = None  # track last seen playing, to notice when a new one starts
 prefetch_retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries so far]
+deferred: set[str] = set()  # prefetched while shuffling: lyrics now, translation once it plays
 last_viewed = 0.0  # when a page last polled /api/now
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
@@ -137,6 +138,9 @@ async def _process(track_id: str) -> None:
         return
     e["lyrics"] = {"status": "ready", **found}
     _save(track_id)
+    if track_id in deferred:
+        e["translation"] = {"status": "deferred"}
+        return
     await _translate(track_id)
 
 
@@ -168,8 +172,11 @@ def _get_entry(track_id: str) -> dict[str, Any] | None:
             "ready",
             "skipped",
         ) or _translation_unusable(e):
-            e["translation"] = {"status": "pending"}
-            _start(track_id, _translate)
+            if track_id in deferred:
+                e["translation"] = {"status": "deferred"}
+            else:
+                e["translation"] = {"status": "pending"}
+                _start(track_id, _translate)
         return e
     track = seen_tracks.get(track_id)
     if not track:
@@ -200,12 +207,20 @@ def _retry_failed(track_id: str) -> bool:
     if (stage := _failed_stage(e)) == "lyrics":
         e["lyrics"], e["translation"] = {"status": "loading"}, {"status": "pending"}
         _start(track_id, _process)
-    elif stage == "translation":
+    elif stage == "translation" and track_id not in deferred:
         e["translation"] = {"status": "pending"}
         _start(track_id, _translate)
     else:
         return False
     return True
+
+
+def _undefer(track_id: str) -> None:
+    """Translate a track prefetched while shuffling, now that it's sure to play."""
+    deferred.discard(track_id)
+    if (e := entries.get(track_id)) and e["translation"]["status"] == "deferred":
+        e["translation"] = {"status": "pending"}
+        _start(track_id, _translate)
 
 
 def _next_status(current: str | None) -> str | None:
@@ -220,7 +235,7 @@ def _next_status(current: str | None) -> str | None:
     lyrics, trans = e["lyrics"]["status"], e["translation"]["status"]
     if lyrics in ("not_found", "error") or trans == "error":
         return "failed"
-    if lyrics == "ready" and trans in DONE:
+    if lyrics == "ready" and (trans in DONE or trans == "deferred"):
         return "ready"
     return None
 
@@ -238,6 +253,11 @@ async def _prefetch_loop() -> None:
             if nxt:
                 tid = nxt["id"]
                 seen_tracks[tid] = nxt
+                # on shuffle the queue is often wrong, so don't pay to translate a guess
+                if tid != current_id and await spotify_api.shuffling():
+                    deferred.add(tid)
+                else:
+                    _undefer(tid)
                 # No-op if an entry exists; otherwise (new track, or cleared by ↻ Refetch)
                 # it starts the background fetch or loads the cache.
                 e = _get_entry(tid)
@@ -298,6 +318,7 @@ async def now() -> dict[str, Any]:
         seen_tracks[t["id"]] = t
         if current != current_id:  # a new song started: give a failed prefetch another go
             current_id = current
+            _undefer(current)
             _retry_failed(current)
     # the page's clock (say, a phone's) may disagree with ours; this lets it convert sampled_at
     return {**info, "next_status": _next_status(current), "server_time": time.time() * 1000}
@@ -308,6 +329,7 @@ async def get_lyrics(id: str) -> dict[str, Any]:
     e = _get_entry(id)
     if e is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
+    _undefer(id)  # the page only asks for the song it's showing
     done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE
     return {**e, "done": done}
 

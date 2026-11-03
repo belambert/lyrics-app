@@ -34,7 +34,7 @@ It takes a one-time setup:
 2. Put the app's client ID in `.env` as `SPOTIFY_CLIENT_ID`. There's no client secret to manage.
 3. Run `uv run lyrics`, then open `http://127.0.0.1:5972/spotify/login` once and approve. The login is saved in `cache/`.
 
-Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts. This only happens while the lyrics page is open, so songs you play without watching don't use up translations.
+Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts. This only happens while the lyrics page is open, so songs you play without watching don't use up translations. With shuffle on, Spotify's queue often doesn't match what actually plays next, so the app fetches only the lyrics early and translates the song once it starts.
 
 Once you're logged in, the app reads what's playing from the Web API instead of AppleScript. It asks Spotify every 2 seconds, so a song change can take up to 2 seconds to show up. Set `PLAYER=applescript` to keep using the desktop app. Clicking a line to seek through the Web API needs Spotify Premium. If you logged in before seeking was supported, open `/spotify/login` again to grant it.
 

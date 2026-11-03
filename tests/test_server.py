@@ -1,9 +1,11 @@
+import asyncio
 import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from lyrics_app import server
+from lyrics_app import server, spotify_api
 
 
 @pytest.fixture
@@ -39,3 +41,29 @@ def test_password(client, monkeypatch):
     assert client.get("/", auth=("any", "wrong")).status_code == 401
     assert client.get("/", headers={"Authorization": "Basic %%%"}).status_code == 401
     assert client.get("/", auth=("any", "hunter2")).status_code == 200
+
+
+def test_shuffle_prefetch_translates_only_once_the_song_plays():
+    async def go():
+        tid = "mock:track:shuffled"
+        server.seen_tracks[tid] = {"id": tid, "name": "Guess", "artist": "Queue"}
+        server.deferred.add(tid)
+        server._get_entry(tid)
+        await server.jobs[tid]
+        assert server.entries[tid]["lyrics"]["status"] == "ready"
+        assert server.entries[tid]["translation"]["status"] == "deferred"
+
+        server._undefer(tid)
+        await server.jobs[tid]
+        assert server.entries[tid]["translation"]["status"] == "ready"
+        assert tid not in server.deferred
+
+    asyncio.run(go())
+
+
+def test_shuffling_reads_spotify_player_state(monkeypatch):
+    async def fake_call(method, path, **params):
+        return httpx.Response(200, json={"shuffle_state": False, "smart_shuffle": True})
+
+    monkeypatch.setattr(spotify_api, "_call", fake_call)
+    assert asyncio.run(spotify_api.shuffling())
