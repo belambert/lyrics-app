@@ -29,6 +29,8 @@ const S = {
   autoY: null,      // exact scroll position while auto-scrolling unsynced lyrics
   adoptScroll: false,  // the user scrolled; take their position as the new progress when we resume
   progressOffset: 0,   // how far (fraction of the lyrics) the user has moved us from the song's progress
+  tickTimer: null, tickFrame: null,
+  progressFor: null, progressAnim: null,  // the sample the progress bar is animating from
 };
 
 // ------------------------------------------------------------ timing
@@ -51,7 +53,11 @@ function findLine(p) {
 
 // ------------------------------------------------------------ polling
 
+const poll = { timer: null, busy: false };
+
 async function pollNow() {
+  poll.timer = null;
+  poll.busy = true;
   try {
     let info = null;
     try { info = await (await fetch("/api/now")).json(); } catch {}
@@ -60,9 +66,14 @@ async function pollNow() {
       handleNow(info);
     } else handleOffline();
   } finally {
-    setTimeout(pollNow, POLL_MS);
+    poll.busy = false;
+    if (!document.hidden) poll.timer = setTimeout(pollNow, POLL_MS); // resumed on visibilitychange
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && !poll.timer && !poll.busy) pollNow();
+});
 
 function handleOffline() {
   // Keep the lyrics up, scrolling on the browser clock, until the song would have
@@ -111,6 +122,7 @@ function handleNow(info) {
   if (!smooth) S.base = { pos: info.position_ms, at, playing, duration: t.duration_ms };
 
   if (t.id !== S.trackId) newTrack(t);
+  tick();
 }
 
 function idle(title, detail) {
@@ -123,8 +135,8 @@ function idle(title, detail) {
     $("art").hidden = true;
     $("lang").hidden = true;
     $("bg").style.backgroundImage = "";
-    $("progress-fill").style.width = "0";
   }
+  tick();
   showMessage(title, detail);
 }
 
@@ -270,7 +282,8 @@ function render(entry) {
 
   linesEl.className = L.synced ? "synced" : "unsynced";
   linesEl.replaceChildren(frag);
-  S.active = -2; // force highlight + scroll on next frame
+  S.active = -2; // force highlight + scroll
+  tick();
 }
 
 function noticeText(L, T) {
@@ -328,22 +341,50 @@ function followProgress() {
   // Ease toward the target so resuming after a manual scroll glides; jump if it's far off.
   S.autoY += Math.abs(gap) > sr.height * 2 ? gap : gap * 0.1;
   scroller.scrollTop = S.autoY;
+  return Math.abs(gap) > 0.5; // still easing toward the target
 }
 
-function frame() {
-  if (S.trackId && S.base.duration) {
-    $("progress-fill").style.width = `${(position() / S.base.duration) * 100}%`;
-  }
+// Runs only when something can change: at the next line's timestamp, on every poll, and
+// every frame only while unsynced lyrics are scrolling. A paused song costs nothing,
+// which matters on phones.
+function tick() {
+  clearTimeout(S.tickTimer);
+  cancelAnimationFrame(S.tickFrame);
+  updateProgress();
+
+  let wait = null, everyFrame = false;
   if (S.synced && S.lines.length) {
-    const i = findLine(position() + S.offset);
+    const p = position() + S.offset, i = findLine(p);
     if (i !== S.active) setActive(i);
     else if (S.needsRecenter && Date.now() >= S.userScrollUntil) scrollToActive(true);
+    if (S.base.playing && i + 1 < S.lines.length) wait = S.lines[i + 1].t - p;
   } else if (S.lines.length && S.base.duration && autoScroll.checked && Date.now() >= S.userScrollUntil) {
-    followProgress();
+    everyFrame = followProgress() || S.base.playing;
   } else {
     S.autoY = null; // not driving the scroll now (manual scroll, toggled off); re-sync on resume
   }
-  requestAnimationFrame(frame);
+
+  if (everyFrame) S.tickFrame = requestAnimationFrame(tick);
+  else if (wait !== null) S.tickTimer = setTimeout(tick, Math.min(wait, 1000));
+}
+
+// The browser animates the bar between samples, so it costs no work per frame
+function updateProgress() {
+  const sample = S.trackId && S.base.duration ? S.base : null;
+  if (S.progressFor === sample) return; // already animating from this sample
+  S.progressFor = sample;
+  S.progressAnim?.cancel();
+  const fill = $("progress-fill"), d = S.base.duration;
+  if (!sample) { fill.style.transform = "scaleX(0)"; return; }
+
+  const p = position();
+  fill.style.transform = `scaleX(${p / d})`;
+  if (S.base.playing && p < d) {
+    S.progressAnim = fill.animate(
+      [{ transform: `scaleX(${p / d})` }, { transform: "scaleX(1)" }],
+      { duration: d - p, easing: "linear", fill: "forwards" },
+    );
+  }
 }
 
 // ------------------------------------------------------------ controls
@@ -359,6 +400,7 @@ function setOffset(v) {
   S.offset = Math.max(-3000, Math.min(3000, Math.round(v)));
   if (S.trackId) store.set(`offset:${S.trackId}`, S.offset);
   syncOffsetUI();
+  tick();
 }
 
 $("offset").addEventListener("input", (e) => setOffset(+e.target.value));
@@ -389,7 +431,7 @@ for (const [id, cls] of [["show-trans", "hide-trans"], ["show-roman", "hide-roma
 
 const autoScroll = $("auto-scroll"); // only shown for lyrics without timestamps
 autoScroll.checked = store.get("auto-scroll", true);
-autoScroll.addEventListener("change", () => store.set("auto-scroll", autoScroll.checked));
+autoScroll.addEventListener("change", () => { store.set("auto-scroll", autoScroll.checked); tick(); });
 
 $("refresh").addEventListener("click", async () => {
   if (!S.trackId) return;
@@ -444,6 +486,7 @@ linesEl.addEventListener("click", async (e) => {
   const target = Math.max(0, S.lines[+el.dataset.i].t - S.offset);
   S.base = { ...S.base, pos: target, at: Date.now() };
   S.userScrollUntil = 0;
+  tick();
   try {
     await fetch("/api/seek", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -463,4 +506,3 @@ for (const ev of ["wheel", "touchmove"]) {
 window.addEventListener("resize", () => { if (S.active >= 0) scrollToActive(false); });
 
 pollNow();
-requestAnimationFrame(frame);

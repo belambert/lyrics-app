@@ -33,10 +33,14 @@ body { display: flex; flex-direction: column; }
   filter: blur(60px) saturate(1.4) brightness(0.45);
   transition: background-image 0.8s;
   z-index: -1;
+  will-change: transform; /* own layer: blurred once, not on every repaint above it */
 }
 
 .progress { height: 3px; background: rgba(255, 255, 255, 0.08); flex: none; }
-#progress-fill { height: 100%; width: 0; background: var(--accent); }
+#progress-fill {
+  height: 100%; background: var(--accent);
+  transform: scaleX(0); transform-origin: left; will-change: transform;
+}
 
 header {
   display: flex; align-items: center; gap: 14px;
@@ -85,8 +89,7 @@ main::-webkit-scrollbar { display: none; }
 .line {
   padding: 10px 12px; margin: 2px -12px; border-radius: 12px;
   cursor: pointer;
-  transition: opacity 0.3s, transform 0.3s, filter 0.3s;
-  transform-origin: left center;
+  transition: opacity 0.3s;
 }
 .line:hover { background: rgba(255, 255, 255, 0.05); }
 .synced .line { opacity: 1; }
@@ -205,5 +208,4 @@ button:disabled { opacity: 0.5; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .line, .orig, .trans { transition: none; }
   .spinner { animation: none; }
-  .synced .line.active { transform: none; }
 }
