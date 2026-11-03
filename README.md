@@ -152,6 +152,10 @@ All code lives in the `src/lyrics_app/` package:
 
 ## To do
 
+Lyrics:
+
+- [ ] Make time-synced lyrics for songs that only have plain lyrics or none: transcribe the audio with ASR, align the words to get line timings, then upload the result to LRCLIB
+
 On the phone:
 
 - [ ] Web app manifest so it can be added to the home screen (check that iPhones remember the password there)
