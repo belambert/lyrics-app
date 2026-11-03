@@ -225,4 +225,5 @@ MOCK_TRANSLATION = {
         "",
     ],
     "romanized": None,
+    "model": "mock",
 }

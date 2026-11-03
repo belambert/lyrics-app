@@ -94,7 +94,7 @@ Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD`
 
 - **Click a line** to jump to that point in the song.
 - **Timing slider**, the − and + buttons, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Click or tap the value to reset it.
-- **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic.
+- **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic. The model that made the translation is named under the lyrics and in the language badge's tooltip.
 - **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
 - **✎ Paste lyrics** replaces the lyrics for the current song with text you paste, for songs no database has or when the match is wrong. Plain text works, and so does LRC with `[01:23.45]` timestamps, which gives live highlighting. Pasted lyrics are translated and cached like any others. ↻ Refetch discards them and looks the song up online again.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
