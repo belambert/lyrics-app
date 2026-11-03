@@ -43,6 +43,14 @@ def test_password(client, monkeypatch):
     assert client.get("/", auth=("any", "hunter2")).status_code == 200
 
 
+def test_ui_files_are_revalidated(client):
+    assert client.get("/").headers["cache-control"] == "no-cache"
+    r = client.get("/static/app.js")
+    assert r.headers["cache-control"] == "no-cache"
+    again = client.get("/static/app.js", headers={"If-None-Match": r.headers["etag"]})
+    assert again.status_code == 304
+
+
 def test_shuffle_prefetch_translates_only_once_the_song_plays():
     async def go():
         tid = "mock:track:shuffled"

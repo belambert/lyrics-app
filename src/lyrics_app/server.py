@@ -294,6 +294,15 @@ async def require_password(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def revalidate_ui(request: Request, call_next):
+    """Make browsers check for a new page/CSS/JS on each load; phones otherwise keep stale copies."""
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache"  # still cached, but revalidated (304)
+    return response
+
+
 def _password_ok(header: str) -> bool:
     scheme, _, encoded = header.partition(" ")
     if scheme.lower() != "basic":
