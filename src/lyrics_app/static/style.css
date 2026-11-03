@@ -115,7 +115,9 @@ main::-webkit-scrollbar { display: none; }
 
 .gap .orig { font-size: 22px; letter-spacing: 6px; }
 
-.hide-trans .trans { display: none; }
+.credit { margin-top: 32px; font-size: 12px; color: var(--past); }
+
+.hide-trans .trans, .hide-trans .credit { display: none; }
 .hide-roman .roman { display: none; }
 
 #message {

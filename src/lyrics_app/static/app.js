@@ -228,6 +228,7 @@ function render(entry) {
   const lang = $("lang");
   if (T.status === "ready" && T.language_name) {
     lang.textContent = T.is_target_language ? T.language_name : `${T.language_name} → ${T.target_language || "English"}`;
+    lang.title = T.model ? `Translated by ${T.model}` : "";
     lang.hidden = false;
   } else lang.hidden = true;
 
@@ -260,6 +261,12 @@ function render(entry) {
     frag.append(el);
     return el;
   });
+  if (showTrans && T.model) {
+    const c = document.createElement("div");
+    c.className = "credit";
+    c.textContent = `Translated by ${T.model}`;
+    frag.append(c);
+  }
 
   linesEl.className = L.synced ? "synced" : "unsynced";
   linesEl.replaceChildren(frag);
