@@ -31,6 +31,26 @@ def test_lyrics_load_for_the_playing_track(client):
     assert entry["translation"]["status"] == "ready"
 
 
+def test_translation_failure_exposes_debug_info(monkeypatch):
+    async def fail(lines, title, artist, attempts):
+        attempts.append({"problem": "Bad JSON", "response": "nope", "seconds": 1.5})
+        raise ValueError("unusable")
+
+    monkeypatch.setattr(server, "MOCK", False)
+    monkeypatch.setattr(server.translate, "available", lambda: True)
+    monkeypatch.setattr(server.translate, "translate_lines", fail)
+    track = {"name": "Song", "artist": "Artist"}
+    lyrics = {"status": "ready", "lines": [{"text": "hola"}, {"text": " "}]}
+    monkeypatch.setitem(server.entries, "dbg", {"track": track, "lyrics": lyrics})
+
+    asyncio.run(server._translate("dbg"))
+
+    t = server.entries["dbg"]["translation"]
+    assert t["status"] == "error" and t["error"] == "ValueError: unusable"
+    assert t["debug"]["lines"] == 1
+    assert t["debug"]["attempts"][0]["response"] == "nope"
+
+
 def test_unknown_track_is_404(client):
     assert client.get("/api/lyrics", params={"id": "nope"}).status_code == 404
 

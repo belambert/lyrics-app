@@ -41,6 +41,39 @@ def test_openrouter_translation_keeps_blank_lines(monkeypatch):
     assert out["model"] == translate.OPENROUTER_MODEL
 
 
+def test_unusable_replies_are_recorded(monkeypatch):
+    msg = {"message": {"content": "sorry, no"}, "finish_reason": "length"}
+    fake_openrouter(monkeypatch, lambda req: httpx.Response(200, json={"choices": [msg]}))
+    attempts: list[dict] = []
+    with pytest.raises(ValueError, match="usable translation"):
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", attempts))
+    assert len(attempts) == 2
+    assert attempts[0]["problem"] == "Bad JSON: No JSON in model response"
+    assert attempts[0]["response"] == "sorry, no"
+    assert attempts[0]["finish_reason"] == "length"
+
+
+def test_wrong_line_count_is_recorded(monkeypatch):
+    msg = {"message": {"content": '{"translations": ["a", "b"]}'}}
+    fake_openrouter(monkeypatch, lambda req: httpx.Response(200, json={"choices": [msg]}))
+    attempts: list[dict] = []
+    with pytest.raises(ValueError):
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", attempts))
+    assert attempts[1]["problem"] == "Got 2 translations for 1 lines"
+
+
+def test_failed_calls_are_recorded(monkeypatch):
+    fake_openrouter(
+        monkeypatch, lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
+    )
+    attempts: list[dict] = []
+    with pytest.raises(RuntimeError, match="No credits"):
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", attempts))
+    assert len(attempts) == 1
+    assert attempts[0]["problem"] == "The model call failed"
+    assert attempts[0]["seconds"] >= 0
+
+
 def test_openrouter_errors_are_reported(monkeypatch):
     fake_openrouter(
         monkeypatch, lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})

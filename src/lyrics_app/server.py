@@ -112,11 +112,23 @@ async def _translate(track_id: str) -> None:
         e["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}
         return
     e["translation"] = {"status": "loading"}
+    attempts: list[dict[str, Any]] = []
     try:
-        result = await translate.translate_lines(texts, e["track"]["name"], e["track"]["artist"])
+        result = await translate.translate_lines(
+            texts, e["track"]["name"], e["track"]["artist"], attempts
+        )
         e["translation"] = {"status": "ready", **result}
     except Exception as ex:
-        e["translation"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+        e["translation"] = {
+            "status": "error",
+            "error": f"{type(ex).__name__}: {ex}",
+            "debug": {
+                **translate.describe(),
+                "failed_at": time.time() * 1000,
+                "lines": sum(1 for t in texts if t.strip()),
+                "attempts": attempts,
+            },
+        }
     _save(track_id)
 
 

@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from string import Template
 from typing import Any
@@ -27,6 +28,7 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 CLI_MODEL = os.getenv("CLAUDE_CLI_MODEL", "haiku")  # Claude Code model alias or full ID
 CLAUDE_BIN = os.getenv("CLAUDE_BIN", "claude")
 TARGET = os.getenv("TARGET_LANGUAGE", "English")
+MAX_DEBUG_CHARS = 4000  # of each raw model reply kept for the debugging panel
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 SYSTEM = (PROMPTS_DIR / "system.txt").read_text().strip()
@@ -57,6 +59,15 @@ def available() -> bool:
     return backend() is not None
 
 
+def describe() -> dict[str, str | None]:
+    """The backend and model that translations are configured to use."""
+    which = backend()
+    model = {"openrouter": OPENROUTER_MODEL, "claude-cli": f"claude-cli:{CLI_MODEL}"}.get(
+        which or ""
+    )
+    return {"backend": which, "model": model, "target": TARGET}
+
+
 def unavailable_reason() -> str:
     if BACKEND == "openrouter":
         return "TRANSLATE_BACKEND=openrouter but OPENROUTER_API_KEY isn't set in .env."
@@ -68,7 +79,7 @@ def unavailable_reason() -> str:
 # ------------------------------------------------------------ backends
 
 
-async def _call_openrouter(prompt: str) -> tuple[str, str]:
+async def _call_openrouter(prompt: str) -> tuple[str, str, str | None]:
     async with httpx.AsyncClient(timeout=180) as client:
         r = await client.post(
             OPENROUTER_URL,
@@ -86,10 +97,12 @@ async def _call_openrouter(prompt: str) -> tuple[str, str]:
     if r.is_error or "error" in data:
         detail = (data.get("error") or {}).get("message") or r.text
         raise RuntimeError(f"OpenRouter: {detail[:300]}")
-    return data["choices"][0]["message"].get("content") or "", data.get("model", OPENROUTER_MODEL)
+    choice = data["choices"][0]
+    content = choice["message"].get("content") or ""
+    return content, data.get("model", OPENROUTER_MODEL), choice.get("finish_reason")
 
 
-async def _call_claude_cli(prompt: str) -> tuple[str, str]:
+async def _call_claude_cli(prompt: str) -> tuple[str, str, str | None]:
     """One tool-free `claude -p` call using your own Claude Code login."""
     cmd = [
         _claude_path() or CLAUDE_BIN,
@@ -134,7 +147,7 @@ async def _call_claude_cli(prompt: str) -> tuple[str, str]:
         detail = detail or stderr or stdout or f"exit code {proc.returncode}"
         hint = " (Run `claude` in a terminal and log in first.)" if "log" in detail.lower() else ""
         raise RuntimeError(f"Claude Code: {detail[:300]}{hint}")
-    return str(data.get("result", "")), f"claude-cli:{CLI_MODEL}"
+    return str(data.get("result", "")), f"claude-cli:{CLI_MODEL}", data.get("stop_reason")
 
 
 CALLS = {"openrouter": _call_openrouter, "claude-cli": _call_claude_cli}
@@ -151,13 +164,35 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(text[start : end + 1])
 
 
+def _parse(text: str, n: int) -> tuple[dict[str, Any], str | None]:
+    """The model's reply as JSON, and what makes it unusable (None if it's fine)."""
+    try:
+        data = _extract_json(text)
+    except ValueError as ex:  # no JSON, or invalid JSON
+        return {}, f"Bad JSON: {ex}"
+    raw = data.get("translations")
+    if not isinstance(raw, list):
+        return data, "Reply has no list of translations"
+    if len(raw) != n:
+        return data, f"Got {len(raw)} translations for {n} lines"
+    if not any(str(t).strip() for t in raw):
+        return data, "All translations are empty"
+    return data, None
+
+
 def _fit(items: Any, n: int) -> list[str]:
     items = [str(x) if x is not None else "" for x in (items or [])]
     return (items + [""] * n)[:n]
 
 
-async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str, Any]:
-    """`lines` are all lyric lines (may include blanks). Returns arrays aligned to `lines`."""
+async def translate_lines(
+    lines: list[str], title: str, artist: str, attempts: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Returns arrays aligned to `lines` (which may include blanks).
+
+    `attempts` collects a record of each model call, so it's still there if this raises.
+    """
+    attempts = [] if attempts is None else attempts
     which = backend()
     if which is None:
         raise RuntimeError(unavailable_reason())
@@ -171,13 +206,16 @@ async def translate_lines(lines: list[str], title: str, artist: str) -> dict[str
 
     data: dict[str, Any] = {}
     for _ in range(2):  # models occasionally reply with JSON that's empty or the wrong length
-        text, model = await CALLS[which](prompt)
+        attempt: dict[str, Any] = {"problem": "The model call failed", "response": ""}
+        attempts.append(attempt)
+        start = time.monotonic()
         try:
-            data = _extract_json(text)
-        except ValueError:  # no JSON, or invalid JSON
-            continue
-        raw = data.get("translations")
-        if isinstance(raw, list) and len(raw) == len(src) and any(str(t).strip() for t in raw):
+            text, model, attempt["finish_reason"] = await CALLS[which](prompt)
+        finally:  # a timeout's duration is the clue, so record it on failure too
+            attempt["seconds"] = round(time.monotonic() - start, 1)
+        attempt["response"] = text[:MAX_DEBUG_CHARS]
+        data, attempt["problem"] = _parse(text, len(src))
+        if attempt["problem"] is None:
             break
     else:
         raise ValueError(f"Model didn't return a usable translation of all {len(src)} lines")
