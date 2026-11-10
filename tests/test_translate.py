@@ -41,6 +41,18 @@ def test_openrouter_translation_keeps_blank_lines(monkeypatch):
     assert out["model"] == translate.OPENROUTER_MODEL
 
 
+def test_openrouter_limits_reasoning(monkeypatch):
+    sent = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.update(json.loads(req.content))
+        return upper_casing(req)
+
+    fake_openrouter(monkeypatch, handler)
+    asyncio.run(translate.translate_lines(["hola"], "Song", "Artist"))
+    assert sent["reasoning"] == {"effort": "low"}
+
+
 def test_unusable_replies_are_recorded(monkeypatch):
     msg = {"message": {"content": "sorry, no"}, "finish_reason": "length"}
     fake_openrouter(monkeypatch, lambda req: httpx.Response(200, json={"choices": [msg]}))
