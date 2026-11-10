@@ -218,13 +218,13 @@ function showMessage(title, detail) {
 
 function render(entry) {
   const L = entry.lyrics, T = entry.translation;
-  const key = `${L.status}|${T.status}`;
+  const key = `${L.status}|${T.status}|${L.steps?.length}`;
   if (key === S.renderKey) return;
   S.renderKey = key;
   $("status").hidden = true;
   $("autoscroll-toggle").hidden = true;
 
-  if (L.status === "loading") return showMessage("Finding lyrics…");
+  if (L.status === "loading") return showMessage("Finding lyrics…", (L.steps || []).slice(-4).join("\n"));
   if (L.status === "not_found") {
     clearLyrics(); S.renderKey = key;
     return showMessage("No lyrics found for this song", "Try ↻ Refetch later, or use ✎ Paste lyrics to add your own.");

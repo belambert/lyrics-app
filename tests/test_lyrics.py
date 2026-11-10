@@ -1,4 +1,38 @@
+import asyncio
+
+import httpx
+
+from lyrics_app import lyrics
 from lyrics_app.lyrics import parse_lrc, parse_plain
+
+
+def test_lookup_reports_each_step(monkeypatch):
+    responses = {"get": [httpx.Response(503), httpx.Response(404)]}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "lrclib.net" and req.url.path.endswith("/get"):
+            return responses["get"].pop(0)
+        return httpx.Response(200, json=[]) if "search" in req.url.path else httpx.Response(404)
+
+    async def no_sleep(_: float) -> None:
+        pass
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        lyrics.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
+    track = {"name": "Song", "artist": "Artist", "album": "Album", "duration_ms": 180000}
+    steps: list[str] = []
+
+    assert asyncio.run(lyrics.fetch_lyrics(track, steps.append)) is None
+    assert steps == [
+        "Looking for an exact match on LRCLIB",
+        "LRCLIB is busy (HTTP 503), retrying in 2s",
+        "Searching LRCLIB by title and artist",
+        "Searching LRCLIB by keywords",
+        "Trying lyrics.ovh (plain lyrics only)",
+    ]
 
 
 def test_parse_lrc_sorts_and_skips_metadata():

@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+
+Note = Callable[[str], None]
 
 LRCLIB = "https://lrclib.net/api"
 LYRICS_OVH = "https://api.lyrics.ovh/v1"
@@ -74,7 +77,9 @@ def _pick_best(results: list[dict], duration_s: float) -> dict | None:
     return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
 
 
-async def _get(client: httpx.AsyncClient, path: str, params: dict[str, Any]) -> httpx.Response:
+async def _get(
+    client: httpx.AsyncClient, path: str, params: dict[str, Any], note: Note
+) -> httpx.Response:
     """GET with retries on 5xx (LRCLIB sometimes answers 503 'server is busy').
 
     Raises if it still fails, so an outage isn't mistaken for 'no lyrics exist'.
@@ -84,17 +89,20 @@ async def _get(client: httpx.AsyncClient, path: str, params: dict[str, Any]) -> 
         if r.status_code < 500:
             return r
         if attempt < 5:
-            await asyncio.sleep(2 * (attempt + 1))
+            wait = 2 * (attempt + 1)
+            note(f"LRCLIB is busy (HTTP {r.status_code}), retrying in {wait}s")
+            await asyncio.sleep(wait)
     raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
 
 
-async def _fetch_lrclib(track: dict[str, Any]) -> dict[str, Any] | None:
+async def _fetch_lrclib(track: dict[str, Any], note: Note) -> dict[str, Any] | None:
     duration_s = track["duration_ms"] / 1000
     async with httpx.AsyncClient(
         timeout=20, headers={"User-Agent": USER_AGENT}, follow_redirects=True
     ) as client:
         data = None
         # 1) exact lookup (fast, best match when metadata lines up)
+        note("Looking for an exact match on LRCLIB")
         r = await _get(
             client,
             "get",
@@ -104,17 +112,22 @@ async def _fetch_lrclib(track: dict[str, Any]) -> dict[str, Any] | None:
                 "album_name": track["album"],
                 "duration": round(duration_s),
             },
+            note,
         )
         if r.status_code == 200 and _has_lyrics(r.json()):
             data = r.json()
 
         # 2) fuzzy search with a cleaned-up title
         if data is None:
-            for params in (
-                {"track_name": _clean_title(track["name"]), "artist_name": track["artist"]},
-                {"q": f"{_clean_title(track['name'])} {track['artist']}"},
+            for how, params in (
+                (
+                    "title and artist",
+                    {"track_name": _clean_title(track["name"]), "artist_name": track["artist"]},
+                ),
+                ("keywords", {"q": f"{_clean_title(track['name'])} {track['artist']}"}),
             ):
-                r = await _get(client, "search", params)
+                note(f"Searching LRCLIB by {how}")
+                r = await _get(client, "search", params, note)
                 if r.status_code == 200 and (data := _pick_best(r.json(), duration_s)):
                     break
 
@@ -168,19 +181,21 @@ async def _fetch_ovh(track: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-async def fetch_lyrics(track: dict[str, Any]) -> dict[str, Any] | None:
+async def fetch_lyrics(track: dict[str, Any], note: Note = lambda _: None) -> dict[str, Any] | None:
     """Returns {'synced', 'instrumental', 'lines', ...} or None if not found.
 
     LRCLIB first (time-synced); lyrics.ovh as a plain-text fallback when LRCLIB
     has nothing or is down. If LRCLIB errored and the fallback finds nothing too,
     the LRCLIB error is raised so an outage isn't reported as 'not found'.
+    `note` is called with a short description as each step starts.
     """
     lrclib_error: Exception | None = None
     try:
-        if found := await _fetch_lrclib(track):
+        if found := await _fetch_lrclib(track, note):
             return found
     except RuntimeError as ex:  # LRCLIB still failing after its retries
         lrclib_error = ex
+    note("Trying lyrics.ovh (plain lyrics only)")
     if found := await _fetch_ovh(track):
         return found
     if lrclib_error:
