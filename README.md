@@ -97,6 +97,7 @@ Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD`
 - **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic. The model that made the translation is named under the lyrics and in the language badge's tooltip.
 - **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
 - **✎ Paste lyrics** replaces the lyrics for the current song with text you paste, for songs no database has or when the match is wrong. Plain text works, and so does LRC with `[01:23.45]` timestamps, which gives live highlighting. Pasted lyrics are translated and cached like any others. ↻ Refetch discards them and looks the song up online again.
+- If a translation fails, **Translation debugging details** appears above the lyrics. It shows the backend and model, plus each attempt's duration, finish reason, problem and raw reply. Auto-scroll pauses while it's open.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
 - On a phone, the screen stays on while a song is playing. This needs HTTPS (or `localhost`), so it works on the hosted app but not over plain `http://` on your Wi-Fi.
 

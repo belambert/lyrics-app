@@ -133,6 +133,15 @@ main::-webkit-scrollbar { display: none; }
   max-width: 860px; margin: 0 auto 18px; font-size: 13px; color: rgba(255, 255, 255, 0.55);
   background: var(--panel); padding: 8px 12px; border-radius: 8px;
 }
+.debug {
+  max-width: 860px; margin: -10px auto 18px; font-size: 13px; color: rgba(255, 255, 255, 0.55);
+  background: var(--panel); padding: 8px 12px; border-radius: 8px;
+}
+.debug summary { cursor: pointer; }
+.debug pre {
+  margin: 8px 0; max-height: 40vh; overflow: auto; font-size: 12px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 
 /* Controls */
 footer {

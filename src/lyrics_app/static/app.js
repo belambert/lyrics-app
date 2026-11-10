@@ -252,6 +252,7 @@ function render(entry) {
   const frag = document.createDocumentFragment();
   const notice = noticeText(L, T);
   if (notice) { const n = document.createElement("div"); n.className = "notice"; n.textContent = notice; frag.append(n); }
+  if (T.status === "error" && T.debug) frag.append(debugPanel(T));
 
   S.lineEls = L.lines.map((line, i) => {
     const el = document.createElement("div");
@@ -293,6 +294,53 @@ function noticeText(L, T) {
   return parts.join(" ");
 }
 
+function debugPanel(T) {
+  const panel = document.createElement("details");
+  panel.className = "debug";
+  const summary = document.createElement("summary");
+  summary.textContent = "Translation debugging details";
+  const text = document.createElement("pre");
+  text.textContent = debugText(T);
+  panel.append(summary, text);
+
+  if (navigator.clipboard) { // missing on plain http
+    const copy = document.createElement("button");
+    copy.textContent = "Copy";
+    copy.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(text.textContent);
+      copy.textContent = "Copied";
+    });
+    panel.append(copy);
+  }
+  panel.addEventListener("toggle", () => {
+    if (panel.open) panel.scrollIntoView({ block: "center", behavior: "smooth" });
+    else if (S.synced) scrollToActive(true);
+    tick();
+  });
+  return panel;
+}
+
+function debugText(T) {
+  const d = T.debug;
+  const head = [
+    `Error: ${T.error}`,
+    `Failed at: ${new Date(d.failed_at).toLocaleString()}`,
+    `Backend: ${d.backend}`,
+    `Model: ${d.model}`,
+    `Target language: ${d.target}`,
+    `Lines sent: ${d.lines}`,
+  ].join("\n");
+  const tries = d.attempts.map((a, i) => [
+    `Attempt ${i + 1}: ${a.problem}`,
+    `Took ${a.seconds}s${a.finish_reason ? `, finish reason: ${a.finish_reason}` : ""}`,
+    a.response ? `Response:\n${a.response}` : "No response text",
+  ].join("\n"));
+  return [head, ...tries].join("\n\n");
+}
+
+// an open panel shouldn't scroll away while it's being read
+const readingDebug = () => linesEl.querySelector(".debug[open]") !== null;
+
 function setActive(i) {
   S.active = i;
   S.lineEls.forEach((el, k) => {
@@ -303,6 +351,7 @@ function setActive(i) {
 }
 
 function scrollToActive(smooth) {
+  if (readingDebug()) return;
   const el = S.lineEls[S.active];
   let top = 0;
   if (el) {
@@ -358,7 +407,7 @@ function tick() {
     if (i !== S.active) setActive(i);
     else if (S.needsRecenter && Date.now() >= S.userScrollUntil) scrollToActive(true);
     if (S.base.playing && i + 1 < S.lines.length) wait = S.lines[i + 1].t - p;
-  } else if (S.lines.length && S.base.duration && autoScroll.checked && Date.now() >= S.userScrollUntil) {
+  } else if (S.lines.length && S.base.duration && autoScroll.checked && Date.now() >= S.userScrollUntil && !readingDebug()) {
     everyFrame = followProgress() || S.base.playing;
   } else {
     S.autoY = null; // not driving the scroll now (manual scroll, toggled off); re-sync on resume
