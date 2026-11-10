@@ -128,7 +128,7 @@ main::-webkit-scrollbar { display: none; }
   text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 18px; padding: 0 24px;
   pointer-events: none;
 }
-#message small { display: block; margin-top: 8px; font-size: 14px; color: rgba(255,255,255,.4); }
+#message small { display: block; margin-top: 8px; font-size: 14px; color: rgba(255,255,255,.4); white-space: pre-line; }
 .notice {
   max-width: 860px; margin: 0 auto 18px; font-size: 13px; color: rgba(255, 255, 255, 0.55);
   background: var(--panel); padding: 8px 12px; border-radius: 8px;

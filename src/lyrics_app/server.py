@@ -134,12 +134,19 @@ async def _translate(track_id: str) -> None:
 
 async def _process(track_id: str) -> None:
     e = entries[track_id]
+    start = time.monotonic()
+    steps: list[str] = []
+    e["lyrics"]["steps"] = steps  # the page polls this while the lookup runs
+
+    def note(text: str) -> None:
+        steps.append(f"{time.monotonic() - start:.1f}s  {text}")
+
     try:
         if MOCK:
             await asyncio.sleep(0.4)
             found = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
         else:
-            found = await fetch_lyrics(e["track"])
+            found = await fetch_lyrics(e["track"], note)
     except Exception as ex:
         e["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
         e["translation"] = {"status": "skipped"}

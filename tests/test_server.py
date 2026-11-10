@@ -31,6 +31,24 @@ def test_lyrics_load_for_the_playing_track(client):
     assert entry["translation"]["status"] == "ready"
 
 
+def test_lookup_steps_are_visible_while_running(monkeypatch):
+    seen = []
+
+    async def fetch(track, note):
+        note("Checking")
+        seen.extend(server.entries["steps"]["lyrics"]["steps"])
+
+    monkeypatch.setattr(server, "MOCK", False)
+    monkeypatch.setattr(server, "fetch_lyrics", fetch)
+    entry = {"track": {}, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
+    monkeypatch.setitem(server.entries, "steps", entry)
+
+    asyncio.run(server._process("steps"))
+
+    assert len(seen) == 1 and seen[0].endswith("s  Checking")
+    assert entry["lyrics"] == {"status": "not_found"}
+
+
 def test_translation_failure_exposes_debug_info(monkeypatch):
     async def fail(lines, title, artist, attempts):
         attempts.append({"problem": "Bad JSON", "response": "nope", "seconds": 1.5})
