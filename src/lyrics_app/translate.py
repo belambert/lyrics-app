@@ -87,6 +87,8 @@ async def _call_openrouter(prompt: str) -> tuple[str, str, str | None]:
             json={
                 "model": OPENROUTER_MODEL,
                 "max_tokens": 8000,
+                # reasoning counts against max_tokens and can use it all, leaving no reply
+                "reasoning": {"effort": "low"},
                 "messages": [
                     {"role": "system", "content": SYSTEM},
                     {"role": "user", "content": prompt},
