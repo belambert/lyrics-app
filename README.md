@@ -131,7 +131,7 @@ All code lives in the `src/lyrics_app/` package:
 | `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
 | `static/` | The UI: plain HTML, CSS and JS, no build step |
 
-`.env` and `cache/` stay at the project root.
+`.env` and `cache/` stay at the project root. [docs/arch.md](docs/arch.md) covers the architecture in more depth, with diagrams and suggested improvements.
 
 ## Settings (`.env`)
 
