@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
 - **Now playing:** the Spotify desktop app on your Mac, read through AppleScript with no login. If you log in to the Spotify Web API (optional, see below), it follows any of your devices instead.
-- **Lyrics:** [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh).
+- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh). Songs already in `cache/` need ↻ Refetch to pick up a file newly added to lrc-lyrics.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default) or your Claude Code login. Results are cached in `cache/`, so replays are free.
 
 ## Setup
@@ -113,7 +113,7 @@ Tests run in mock mode, so they don't need Spotify, a translation backend or a `
 
 ```
 Spotify app --AppleScript--+
-                           +--> server.py --LRCLIB--> synced lyrics (LRC)
+                           +--> server.py --lrc-lyrics, LRCLIB--> synced lyrics (LRC)
 Spotify Web API -----------+        |------LLM-------> translations (cached)
 browser <--- polls /api/now every 500ms, counts time between polls,
              highlights the line whose timestamp has passed
@@ -124,7 +124,7 @@ All code lives in the `src/lyrics_app/` package:
 | File | What it does |
 |---|---|
 | `player.py` | Now playing and seek, through AppleScript or the Web API, plus the mock player |
-| `lyrics.py` | LRCLIB lookup (exact match, then fuzzy search), lyrics.ovh fallback, and the LRC parser |
+| `lyrics.py` | lrc-lyrics lookup by Spotify ID, LRCLIB lookup (exact match, then fuzzy search), lyrics.ovh fallback, and the LRC parser |
 | `translate.py` | Translates the whole song in one model call, keeping lines 1:1 |
 | `prompts/` | The translation prompts, as text files with `$placeholders` |
 | `spotify_api.py` | Optional Spotify Web API login, now playing on any device, seek, and the next queued track |
@@ -151,12 +151,13 @@ All code lives in the `src/lyrics_app/` package:
 | `PUBLIC_URL` | none | The app's public address when hosted, e.g. `https://lyrics.fly.dev`; requires `PASSWORD` |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
+| `LYRICS_REPO` | `belambert/lrc-lyrics` | GitHub repo checked first for `lyrics/<spotify track id>.lrc`; set it empty to skip |
 
 ## To do
 
 Lyrics:
 
-- [ ] Make time-synced lyrics for songs that only have plain lyrics or none: transcribe the audio with ASR, align the words to get line timings, then upload the result to LRCLIB
+- [ ] Make time-synced lyrics for songs that only have plain lyrics or none: transcribe the audio with ASR, align the words to get line timings, then upload the result to LRCLIB (results go to lrc-lyrics until then)
 
 On the phone:
 
