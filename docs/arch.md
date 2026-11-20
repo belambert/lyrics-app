@@ -70,14 +70,14 @@ flowchart LR
     SRV <--> JSON
 ```
 
-| Module           | Lines | Responsibility                                                                         |
-|------------------|------:|----------------------------------------------------------------------------------------|
-| `server.py`      |   515 | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
-| `lyrics.py`      |   274 | lrc-lyrics → LRCLIB → lyrics.ovh lookup chain, LRC and plain-text parsing, mock data   |
-| `translate.py`   |   241 | Backend selection, prompt rendering, model calls, reply validation and retry           |
-| `spotify_api.py` |   217 | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
-| `player.py`      |   167 | Three interchangeable players with `now_playing()` and `seek()`                        |
-| `static/app.js`  |   557 | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
+| Module           | Responsibility                                                                         |
+|------------------|----------------------------------------------------------------------------------------|
+| `server.py`      | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
+| `lyrics.py`      | lrc-lyrics → LRCLIB → lyrics.ovh lookup chain, LRC and plain-text parsing, mock data   |
+| `translate.py`   | Backend selection, prompt rendering, model calls, reply validation and retry           |
+| `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
+| `player.py`      | Three interchangeable players with `now_playing()` and `seek()`                        |
+| `static/app.js`  | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
 
 Configuration comes from environment variables, loaded from `.env` by `server.py`
 before it imports the other modules, because each module reads its settings at
