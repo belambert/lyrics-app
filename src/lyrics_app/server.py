@@ -35,7 +35,14 @@ from fastapi.staticfiles import StaticFiles  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 from . import spotify_api, translate  # noqa: E402
-from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, parse_lrc, parse_plain  # noqa: E402
+from .lyrics import (  # noqa: E402
+    MOCK_LRC,
+    MOCK_TRANSLATION,
+    fetch_lyrics,
+    fetch_repo,
+    parse_lrc,
+    parse_plain,
+)
 from .player import MockPlayer, SpotifyPlayer, WebApiPlayer  # noqa: E402
 
 MOCK = os.getenv("LYRICS_MOCK") == "1"
@@ -58,6 +65,7 @@ PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
 MAX_PREFETCH_RETRIES = 3
 VIEWER_IDLE_S = 60  # prefetch only while a page has polled this recently
+REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
 
 spotify_api.configure(CACHE_DIR)
 players = {"mock": MockPlayer(), "applescript": SpotifyPlayer(), "web-api": WebApiPlayer()}
@@ -73,6 +81,7 @@ current_id: str | None = None  # track last seen playing, to notice when a new o
 prefetch_retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries so far]
 deferred: set[str] = set()  # prefetched while shuffling: lyrics now, translation once it plays
 last_viewed = 0.0  # when a page last polled /api/now
+repo_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
@@ -155,12 +164,33 @@ async def _process(track_id: str) -> None:
         e["lyrics"] = {"status": "not_found"}
         e["translation"] = {"status": "skipped"}
         return
+    await _use_lyrics(track_id, found)
+
+
+async def _use_lyrics(track_id: str, found: dict[str, Any]) -> None:
+    e = entries[track_id]
     e["lyrics"] = {"status": "ready", **found}
     _save(track_id)
     if track_id in deferred:
         e["translation"] = {"status": "deferred"}
         return
     await _translate(track_id)
+
+
+def _repo_check_due(track_id: str, e: dict[str, Any]) -> bool:
+    """Whether a song still lacking synced lyrics should look for a new lrc-lyrics file."""
+    lyr = e["lyrics"]
+    unsynced = lyr["status"] == "ready" and not lyr.get("synced") and lyr.get("source") != "manual"
+    return (unsynced or lyr["status"] == "not_found") and (
+        time.time() - repo_checked.get(track_id, 0) > REPO_RECHECK_S
+    )
+
+
+async def _recheck_repo(track_id: str) -> None:
+    """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
+    repo_checked[track_id] = time.time()
+    if found := await fetch_repo(entries[track_id]["track"], lambda _: None):
+        await _use_lyrics(track_id, found)
 
 
 def _start(track_id: str, coro_fn) -> None:
@@ -358,7 +388,10 @@ async def get_lyrics(id: str) -> dict[str, Any]:
     if e is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
     _undefer(id)  # the page only asks for the song it's showing
-    done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE
+    if not MOCK and _repo_check_due(id, e):
+        _start(id, _recheck_repo)
+    busy = (job := jobs.get(id)) is not None and not job.done()  # keeps the page polling
+    done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE and not busy
     return {**e, "done": done}
 
 

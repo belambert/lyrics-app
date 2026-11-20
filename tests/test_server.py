@@ -113,3 +113,37 @@ def test_shuffling_reads_spotify_player_state(monkeypatch):
 
     monkeypatch.setattr(spotify_api, "_call", fake_call)
     assert asyncio.run(spotify_api.shuffling())
+
+
+def test_cached_plain_lyrics_pick_up_a_new_repo_file(monkeypatch):
+    async def fetch_repo(track, note):
+        return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hi"}]}
+
+    monkeypatch.setattr(server, "MOCK", False)
+    monkeypatch.setattr(server, "fetch_repo", fetch_repo)
+    monkeypatch.setattr(server.translate, "available", lambda: False)
+    tid = "spotify:track:plain"
+    lyrics = {"status": "ready", "synced": False, "lines": [{"t": None, "text": "hi"}]}
+    entry = {"track": {"id": tid}, "lyrics": lyrics, "translation": {"status": "skipped"}}
+    monkeypatch.setitem(server.entries, tid, entry)
+
+    async def go():
+        assert not (await server.get_lyrics(tid))["done"]  # still checking
+        await server.jobs[tid]
+        return await server.get_lyrics(tid)
+
+    e = asyncio.run(go())
+    assert e["done"] and e["lyrics"]["synced"]
+    assert e["translation"]["status"] == "disabled"
+
+
+def test_repo_recheck_is_throttled_and_skips_pasted_lyrics(monkeypatch):
+    plain = {"track": {}, "lyrics": {"status": "ready", "synced": False}}
+    manual = {"track": {}, "lyrics": {"status": "ready", "synced": False, "source": "manual"}}
+    synced = {"track": {}, "lyrics": {"status": "ready", "synced": True}}
+    missing = {"track": {}, "lyrics": {"status": "not_found"}}
+    monkeypatch.setattr(server, "repo_checked", {"recent": time.time()})
+
+    assert server._repo_check_due("a", plain) and server._repo_check_due("b", missing)
+    assert not server._repo_check_due("recent", plain)
+    assert not server._repo_check_due("c", manual) and not server._repo_check_due("d", synced)
