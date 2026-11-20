@@ -71,7 +71,7 @@ flowchart LR
 ```
 
 | Module           | Responsibility                                                                         |
-|------------------|------:|----------------------------------------------------------------------------------------|
+|------------------|----------------------------------------------------------------------------------------|
 | `server.py`      | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
 | `lyrics.py`      | lrc-lyrics → LRCLIB → lyrics.ovh lookup chain, LRC and plain-text parsing, mock data   |
 | `translate.py`   | Backend selection, prompt rendering, model calls, reply validation and retry           |
