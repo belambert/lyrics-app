@@ -153,7 +153,7 @@ async def _fetch_lrclib(track: dict[str, Any], note: Note) -> dict[str, Any] | N
     }
 
 
-async def _fetch_repo(track: dict[str, Any], note: Note) -> dict[str, Any] | None:
+async def fetch_repo(track: dict[str, Any], note: Note) -> dict[str, Any] | None:
     """Synced lyrics from LYRICS_REPO's lyrics/<spotify id>.lrc; None if absent or unreachable."""
     prefix = "spotify:track:"
     if not LYRICS_REPO or not track.get("id", "").startswith(prefix):
@@ -217,7 +217,7 @@ async def fetch_lyrics(track: dict[str, Any], note: Note = lambda _: None) -> di
     reported as 'not found'. `note` is called with a short description as each
     step starts.
     """
-    if found := await _fetch_repo(track, note):
+    if found := await fetch_repo(track, note):
         return found
     lrclib_error: Exception | None = None
     try:

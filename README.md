@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
 - **Now playing:** the Spotify desktop app on your Mac, read through AppleScript with no login. If you log in to the Spotify Web API (optional, see below), it follows any of your devices instead.
-- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh). Songs already in `cache/` need ↻ Refetch to pick up a file newly added to lrc-lyrics.
+- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh). A song with only plain lyrics, or none, checks lrc-lyrics again when you open it (at most every 10 minutes), so a newly added file shows up without ↻ Refetch.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default) or your Claude Code login. Results are cached in `cache/`, so replays are free.
 
 ## Setup

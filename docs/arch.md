@@ -72,7 +72,7 @@ flowchart LR
 
 | Module           | Lines | Responsibility                                                                         |
 |------------------|------:|----------------------------------------------------------------------------------------|
-| `server.py`      |   482 | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
+| `server.py`      |   515 | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
 | `lyrics.py`      |   274 | lrc-lyrics → LRCLIB → lyrics.ovh lookup chain, LRC and plain-text parsing, mock data   |
 | `translate.py`   |   241 | Backend selection, prompt rendering, model calls, reply validation and retry           |
 | `spotify_api.py` |   217 | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
@@ -356,6 +356,12 @@ stateDiagram-v2
 `✎ Paste lyrics` replaces the entry with `source=manual`, cancels any running job
 and translates the pasted text.
 
+When the page asks for a song whose lyrics are plain (not pasted) or weren't found,
+`get_lyrics` starts `_recheck_repo` in the background, at most once per
+`REPO_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
+lines replace the old ones and the song is translated again. `done` stays false
+while any job for the song runs, so the page keeps polling and picks up the change.
+
 ### Prefetch Loop
 
 With a Spotify login, a background loop prepares the next song while a page is
@@ -404,7 +410,7 @@ flowchart LR
 
 ## Testing
 
-There are 28 pytest tests. `tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
+There are 30 pytest tests. `tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
 `CACHE_DIR` before anything imports `server.py`. Server tests use FastAPI's
 `TestClient` against the mock player; lyrics tests swap `httpx.AsyncClient` for one
 with an `httpx.MockTransport`. The front end has no tests.
@@ -420,41 +426,37 @@ Ordered roughly by value for effort.
    `json.loads` for that track on every poll until someone deletes it. Write to a
    temporary file and `os.replace` it, and treat an unreadable file as a cache
    miss.
-2. **Re-check lrc-lyrics for cached songs.** Cached entries never consult sources
-   again, so a song first cached as plain lyrics from LRCLIB or lyrics.ovh won't
-   pick up a new lrc-lyrics file without ↻ Refetch. Store `fetched_at` and, for
-   unsynced entries older than a day or so, check the repo again in the background.
-3. **Serialize token refreshes.** Concurrent requests (the page poll and the
+2. **Serialize token refreshes.** Concurrent requests (the page poll and the
    prefetch loop) can both see an expiring token and refresh twice. An
    `asyncio.Lock` around `_access_token`'s refresh avoids this and the brief window
    where one refresh's failure logs the user out.
-4. **Guard the POST endpoints against cross-site requests.** Browsers resend basic
+3. **Guard the POST endpoints against cross-site requests.** Browsers resend basic
    auth credentials automatically, so another site could POST to `/api/seek` or
    `/api/lyrics/custom` on the hosted app. Requiring a custom header (for example
    `X-Requested-With`) or checking `Origin` on POSTs closes this.
-5. **Bound memory.** `entries`, `seen_tracks` and `jobs` grow for the life of the
+4. **Bound memory.** `entries`, `seen_tracks` and `jobs` grow for the life of the
    process. That's fine on a Mac, but the Fly VM has 256 MB. Evicting entries for
    tracks not viewed recently (they're on disk anyway) keeps it flat.
 
 ### Structure
 
-6. **Move server state into a class.** The globals in `server.py` (`entries`,
+5. **Move server state into a class.** The globals in `server.py` (`entries`,
    `jobs`, `deferred`, `current_id`, …) are mutated from routes, jobs and the
    prefetch loop. A `Library` class owning them, with methods like `entry()`,
    `refresh()` and `retry_failed()`, would make the rules explicit, let tests build
    a fresh instance instead of relying on module state, and leave `server.py` as
    routes only.
-7. **Type the data.** Entries, tracks and statuses are untyped dicts and strings,
+6. **Type the data.** Entries, tracks and statuses are untyped dicts and strings,
    and the valid status transitions live in scattered `if` checks. `TypedDict`s
    (which keep the JSON cache format unchanged) and `Literal` or `StrEnum`
    statuses would let mypy catch typos like a misspelt status. Adding a `Player`
    `Protocol` replaces the `MockPlayer | SpotifyPlayer | WebApiPlayer` union.
-8. **Load settings once.** Every module reads `os.getenv` at import time, which is
+7. **Load settings once.** Every module reads `os.getenv` at import time, which is
    why `server.py` must call `load_dotenv` before its other imports and why
    `conftest.py` must set variables before importing. A small `Settings` object
    built in `main()` and passed down would remove the import-order dependency and
    the `noqa: E402` lines.
-9. **Rename `_get_entry`.** It loads from disk and starts background jobs, which
+8. **Rename `_get_entry`.** It loads from disk and starts background jobs, which
    the name hides. `_ensure_entry` says what it does.
 10. **Share HTTP clients.** Each Spotify, LRCLIB, GitHub and OpenRouter call opens
     a new `httpx.AsyncClient`, so every 2 s Web API poll pays for a fresh TLS
