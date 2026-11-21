@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -25,6 +26,7 @@ RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying agai
 MAX_PREFETCH_RETRIES = 3
 VIEWER_IDLE_S = 60  # prefetch only while a page has polled this recently
 REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
+MAX_TRACKS = 300  # tracks kept in memory; the hosted VM has 256 MB
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
@@ -36,12 +38,12 @@ class Pipeline:
         self.cache = cache
         self.settings = settings
         self.client = client
-        self.seen: dict[str, Track] = {}  # track metadata from playback and the queue
+        self.seen: OrderedDict[str, Track] = OrderedDict()  # metadata from playback and the queue
         self.deferred: set[str] = set()  # prefetched while shuffling: translate once it plays
         self.current_id: str | None = None  # track last seen playing, to notice a new one
         self.upcoming_id: str | None = None  # next track in the queue, set by the prefetch loop
         self.last_viewed = 0.0  # when a page last reported what's playing
-        self._tasks: dict[str, asyncio.Task] = {}
+        self._tasks: dict[str, asyncio.Task] = {}  # running jobs only
         self._retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries]
         self._repo_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
 
@@ -64,7 +66,7 @@ class Pipeline:
         t = info.get("track")
         if not t or info.get("is_ad"):
             return
-        self.seen[t["id"]] = t
+        self._see(t)
         if t["id"] != self.current_id:
             self.current_id = t["id"]
             self.undefer(t["id"])
@@ -97,7 +99,7 @@ class Pipeline:
         self._cancel(track_id)  # else the fresh lookup can't start and the song hangs
         self.cache.forget(track_id)
         if track:
-            self.seen[track_id] = track
+            self._see(track)
 
     def use_custom(self, track: Track, lyrics: Lyrics) -> None:
         """Replace a track's lyrics with ones the user pasted, and translate those."""
@@ -107,6 +109,7 @@ class Pipeline:
         self.cache.put(track_id, tl)
         self.cache.save(track_id)
         self._start(track_id, self._translate)
+        self._trim()
 
     # ------------------------------------------------------------ job control
 
@@ -122,12 +125,14 @@ class Pipeline:
                     tl["translation"] = {"status": "deferred"}
                 else:
                     self._queue_translation(track_id, tl)
+            self._trim()
             return tl
         if not (track := self.seen.get(track_id)):
             return None
         tl = {"track": track, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
         self.cache.put(track_id, tl)
         self._start(track_id, self._lookup)
+        self._trim()
         return tl
 
     def retry_failed(self, track_id: str) -> bool:
@@ -167,7 +172,7 @@ class Pipeline:
         if not nxt:
             return
         tid = nxt["id"]
-        self.seen[tid] = nxt
+        self._see(nxt)
         # on shuffle the queue is often wrong, so don't pay to translate a guess
         if tid != self.current_id and await spotify_api.shuffling():
             self.deferred.add(tid)
@@ -186,8 +191,15 @@ class Pipeline:
             self._retries.pop(tid, None)
 
     def _start(self, track_id: str, stage: Stage) -> None:
-        if not self._busy(track_id):
-            self._tasks[track_id] = asyncio.create_task(stage(track_id))
+        if self._busy(track_id):
+            return
+        self._tasks[track_id] = task = asyncio.create_task(stage(track_id))
+
+        def finished(t: asyncio.Task) -> None:
+            if self._tasks.get(track_id) is t:  # not already replaced by a newer job
+                del self._tasks[track_id]
+
+        task.add_done_callback(finished)
 
     def _busy(self, track_id: str) -> bool:
         return (task := self._tasks.get(track_id)) is not None and not task.done()
@@ -195,6 +207,22 @@ class Pipeline:
     def _cancel(self, track_id: str) -> None:
         if task := self._tasks.pop(track_id, None):
             task.cancel()
+
+    def _see(self, track: Track) -> None:
+        """Note a track's metadata, so a lookup can start for it; keeps the latest MAX_TRACKS."""
+        self.seen[track["id"]] = track
+        self.seen.move_to_end(track["id"])
+        if len(self.seen) > MAX_TRACKS:
+            self.seen.popitem(last=False)
+
+    def _trim(self) -> None:
+        """Forget the least recently used tracks, except ones a job is still writing into."""
+        self.cache.trim(MAX_TRACKS, keep=self._busy)
+        known = self.cache.ids() | self.seen.keys()
+        self.deferred &= known
+        for d in (self._retries, self._repo_checked):
+            for tid in d.keys() - known:
+                del d[tid]
 
     def _queue_translation(self, track_id: str, tl: TrackLyrics) -> None:
         tl["translation"] = {"status": "pending"}

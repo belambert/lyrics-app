@@ -54,3 +54,13 @@ def test_save_leaves_only_the_json_file(tmp_path):
     c.save("t")  # overwriting works too
     assert [p.name for p in tmp_path.iterdir()] == ["t.json"]
     assert LyricsCache(tmp_path).load("t") == entry("ready")
+
+
+def test_trim_drops_least_recently_used_except_kept(tmp_path):
+    c = LyricsCache(tmp_path)
+    for tid in "abcd":
+        c.put(tid, entry("ready"))
+    c.get("a")  # order is now b, c, d, a
+
+    c.trim(2, keep=lambda tid: tid == "b")
+    assert set(c.ids()) == {"b", "a"}
