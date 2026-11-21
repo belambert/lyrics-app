@@ -29,14 +29,15 @@ from . import config, spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import parse_lrc, parse_plain
+from .models import Lyrics, TrackLyricsView
 from .pipeline import Pipeline
-from .player import MockPlayer, WebApiPlayer
+from .player import MockPlayer, Player, WebApiPlayer
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 # set by configure() before the app serves anything
 settings: Settings
-player: MockPlayer | WebApiPlayer
+player: Player
 pipeline: Pipeline
 
 
@@ -88,20 +89,20 @@ def _password_ok(header: str) -> bool:
 async def now() -> dict[str, Any]:
     info = await player.now_playing()
     pipeline.playing(info)
-    current = (info.get("track") or {}).get("id")
+    current = t["id"] if (t := info.get("track")) else None
     # the page's clock (say, a phone's) may disagree with ours; this lets it convert sampled_at
     return {**info, "next_status": pipeline.next_status(current), "server_time": time.time() * 1000}
 
 
 @app.get("/api/lyrics")
-async def get_lyrics(id: str) -> dict[str, Any]:
+async def get_lyrics(id: str) -> TrackLyricsView:
     if (view := pipeline.view(id)) is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
     return view
 
 
 @app.post("/api/lyrics/refresh")
-async def refresh(id: str) -> dict[str, Any]:
+async def refresh(id: str) -> dict[str, bool]:
     """Forget the cached result for a track and fetch again (e.g. wrong match)."""
     pipeline.refetch(id)
     return {"ok": True}
@@ -114,7 +115,7 @@ class CustomLyrics(BaseModel):
 @app.post("/api/lyrics/custom")
 async def set_custom_lyrics(id: str, body: CustomLyrics) -> dict[str, bool]:
     """Use lyrics the user pasted for a track (plain text, or LRC with [mm:ss.xx] stamps)."""
-    if not pipeline.track(id):
+    if not (track := pipeline.track(id)):
         raise HTTPException(404, "Unknown track; it must be playing first.")
     text = re.sub(r"\n{3,}", "\n\n", body.text.replace("\r\n", "\n").replace("\r", "\n")).strip()
     if not text:
@@ -123,14 +124,14 @@ async def set_custom_lyrics(id: str, body: CustomLyrics) -> dict[str, bool]:
     synced = len(lines) >= 2
     if not synced:
         lines = parse_plain(text)
-    lyrics = {
+    lyrics: Lyrics = {
         "status": "ready",
         "synced": synced,
         "instrumental": False,
         "lines": lines,
         "source": "manual",
     }
-    pipeline.use_custom(id, lyrics)
+    pipeline.use_custom(track, lyrics)
     return {"ok": True}
 
 

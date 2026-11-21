@@ -75,6 +75,7 @@ flowchart LR
 | `server.py`      | FastAPI app, middleware and routes; builds the player and pipeline at startup          |
 | `pipeline.py`    | `Pipeline`: runs lookup then translation per track as jobs, retries, prefetch loop     |
 | `cache.py`       | `LyricsCache`: entries in memory, mirrored to `cache/*.json`                           |
+| `models.py`      | `TypedDict`s for tracks, entries and the API responses; `Literal` statuses             |
 | `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing, mock data                |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
@@ -90,13 +91,14 @@ client ID.
 ## Classes and Data
 
 Most of the code is module-level functions; the classes are the players, the
-pipeline and its cache (see [Server State](#server-state)), and one exception. The players share an informal interface; `server.py` uses `MockPlayer`
-in mock mode and `WebApiPlayer` otherwise.
+pipeline and its cache (see [Server State](#server-state)), and one exception. The
+players implement the `Player` protocol; `server.py` uses `MockPlayer` in mock mode
+and `WebApiPlayer` otherwise.
 
 ```mermaid
 classDiagram
     class Player {
-        <<informal interface>>
+        <<Protocol>>
         +now_playing() NowPlaying
         +seek(position_ms) None
     }
@@ -134,7 +136,10 @@ classDiagram
     Exception <|-- RateLimited
 ```
 
-The data passed around is plain dicts. Their shapes:
+The data passed around is plain dicts, described by the `TypedDict`s in
+`models.py`, so it goes to and from JSON as-is while mypy checks keys and values.
+Each status is a `Literal`, and mypy's `strict_equality` flags a comparison against
+a status that can't occur, such as a typo. Their shapes:
 
 ```mermaid
 classDiagram
@@ -154,7 +159,7 @@ classDiagram
         sampled_at: float  "ms, server clock"
         error: str
     }
-    class Entry {
+    class TrackLyrics {
         track: Track
         lyrics: Lyrics
         translation: Translation
@@ -181,15 +186,16 @@ classDiagram
         debug: dict
     }
     NowPlaying --> Track
-    Entry --> Track
-    Entry --> Lyrics
-    Entry --> Translation
+    TrackLyrics --> Track
+    TrackLyrics --> Lyrics
+    TrackLyrics --> Translation
     Lyrics --> "*" Line
 ```
 
 `/api/now` adds `next_status` and `server_time` to `NowPlaying`; `/api/lyrics`
-returns an `Entry` plus `done`. An `Entry` is also exactly what's written to
-`cache/<track id>.json`, but only once its lyrics are `ready`.
+returns a `TrackLyricsView`: a `TrackLyrics` plus `done`. A `TrackLyrics` is also
+exactly what's written to `cache/<track id>.json`, but only once its lyrics are
+`ready`.
 
 ### Server State
 
@@ -202,13 +208,13 @@ disk.
 classDiagram
     class Pipeline {
         +cache: LyricsCache
-        +view(track_id) Entry
+        +view(track_id) TrackLyrics
         +playing(info)
         +next_status(current) str
         +track(track_id) Track
         +refetch(track_id)
         +use_custom(track_id, lyrics)
-        +ensure(track_id) Entry
+        +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
         +undefer(track_id)
         +prefetch_loop()
@@ -217,8 +223,8 @@ classDiagram
         -_translate(track_id)
     }
     class LyricsCache {
-        +get(track_id) Entry
-        +load(track_id) Entry
+        +get(track_id) TrackLyrics
+        +load(track_id) TrackLyrics
         +put(track_id, entry)
         +save(track_id)
         +forget(track_id)
@@ -296,8 +302,9 @@ sequenceDiagram
 ### Lyrics Lookup and Translation
 
 The first `/api/lyrics` request for a track reaches `Pipeline.view()`, which
-creates its `Entry` and starts the lookup stage (`_lookup`) as a background job. The page polls every second until `done`, showing the
-lookup steps as they arrive.
+creates its `TrackLyrics` and starts the lookup stage (`_lookup`) as a background
+job. The page polls every second until `done`, showing the lookup steps as they
+arrive.
 
 ```mermaid
 sequenceDiagram
@@ -311,15 +318,15 @@ sequenceDiagram
     B->>S: GET /api/lyrics?id=…
     S->>C: cached?
     alt cached
-        C-->>S: Entry
+        C-->>S: TrackLyrics
         opt translation unfinished or empty
             S->>T: start _translate job
         end
     else not cached
-        S->>S: Entry(lyrics=loading, translation=pending)
+        S->>S: TrackLyrics(lyrics=loading, translation=pending)
         S->>L: start _lookup job: fetch_lyrics(track, note)
     end
-    S-->>B: Entry, done=false
+    S-->>B: TrackLyrics, done=false
 
     Note over L: lrc-lyrics on GitHub, then LRCLIB
     L-->>S: Lyrics or None
@@ -334,7 +341,7 @@ sequenceDiagram
 
     loop every 1 s until done
         B->>S: GET /api/lyrics?id=…
-        S-->>B: Entry (+ steps while loading)
+        S-->>B: TrackLyrics (+ steps while loading)
     end
     B->>B: render()
 ```
@@ -362,7 +369,7 @@ retry follows, and every attempt is recorded for the debugging panel.
 
 ### Status Lifecycle
 
-`Entry.lyrics.status`:
+`TrackLyrics.lyrics.status`:
 
 ```mermaid
 stateDiagram-v2
@@ -374,7 +381,7 @@ stateDiagram-v2
     error --> loading : retry on track start or prefetch
 ```
 
-`Entry.translation.status`, which starts once the lyrics are `ready` (or is
+`TrackLyrics.translation.status`, which starts once the lyrics are `ready` (or is
 `skipped` if they aren't):
 
 ```mermaid
@@ -441,7 +448,7 @@ The page shows the result as the `next-ready` dot via `next_status`.
 
 ```mermaid
 flowchart LR
-    PR[pull request or push to main] --> CI["lint.yml: black, isort<br/>test.yml: pytest"]
+    PR[pull request or push to main] --> CI["lint.yml: black, isort, mypy<br/>test.yml: pytest"]
     Rel[published release] --> D[deploy.yml]
     D --> CI2[lint + test] --> F[flyctl deploy --remote-only]
     F --> M["Fly machine<br/>shared-cpu-1x, 256 MB<br/>auto stop / start"]
@@ -483,11 +490,6 @@ Ordered roughly by value for effort.
 
 ### Structure
 
-6. **Type the data.** Entries, tracks and statuses are untyped dicts and strings,
-   and the valid status transitions live in scattered `if` checks. `TypedDict`s
-   (which keep the JSON cache format unchanged) and `Literal` or `StrEnum`
-   statuses would let mypy catch typos like a misspelt status. Adding a `Player`
-   `Protocol` makes the players' shared interface explicit.
 10. **Share HTTP clients.** Each Spotify, LRCLIB, GitHub and OpenRouter call opens
     a new `httpx.AsyncClient`, so every 2 s Web API poll pays for a fresh TLS
     connection. One client per service, created in `lifespan` and closed on
@@ -507,7 +509,5 @@ Ordered roughly by value for effort.
 
 ### Tooling
 
-14. **Run mypy in CI.** The code is mostly annotated already; a `mypy src` step in
-    `lint.yml` keeps it that way.
 15. **Pin the deploy action.** `superfly/flyctl-actions/setup-flyctl@master` tracks
     a moving branch; pinning a release tag avoids surprise breakage on deploy.

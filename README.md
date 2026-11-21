@@ -96,6 +96,7 @@ App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token. To 
 
     uv run pytest
     uv run black src tests && uv run isort src tests
+    uv run mypy src
 
 Tests run in mock mode, so they don't need Spotify, a translation backend or a `.env`. GitHub Actions runs the same lint and tests on pull requests and pushes to `main`. [docs/arch.md](docs/arch.md) covers the architecture, with diagrams and suggested improvements.
 
