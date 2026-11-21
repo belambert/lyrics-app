@@ -147,3 +147,31 @@ def test_repo_recheck_is_throttled_and_skips_pasted_lyrics(monkeypatch):
     assert server._repo_check_due("a", plain) and server._repo_check_due("b", missing)
     assert not server._repo_check_due("recent", plain)
     assert not server._repo_check_due("c", manual) and not server._repo_check_due("d", synced)
+
+
+def test_refetch_during_a_translation_starts_a_fresh_lookup(monkeypatch):
+    async def fetch(track, note):
+        return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hola"}]}
+
+    async def slow(texts, title, artist, attempts):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(server, "MOCK", False)
+    monkeypatch.setattr(server, "fetch_lyrics", fetch)
+    monkeypatch.setattr(server.translate, "available", lambda: True)
+    monkeypatch.setattr(server.translate, "translate_lines", slow)
+    tid = "mock:track:busy"
+    monkeypatch.setitem(server.seen_tracks, tid, {"id": tid, "name": "Song", "artist": "A"})
+
+    async def go():
+        server._get_entry(tid)
+        while server.entries[tid]["translation"]["status"] != "loading":
+            await asyncio.sleep(0.05)
+        await server.refresh(tid)
+        server._get_entry(tid)
+        while server.entries[tid]["lyrics"]["status"] == "loading":
+            await asyncio.sleep(0.05)
+        server.jobs.pop(tid).cancel()
+
+    asyncio.run(asyncio.wait_for(go(), 5))
+    assert server.entries[tid]["lyrics"]["status"] == "ready"
