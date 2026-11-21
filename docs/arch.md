@@ -507,8 +507,3 @@ Ordered roughly by value for effort.
     approaching the size where native ES modules (timing, polling, rendering,
     controls) would help, still with no build step. Pure pieces like `position()`
     and `findLine()` could then get tests.
-
-### Tooling
-
-15. **Pin the deploy action.** `superfly/flyctl-actions/setup-flyctl@master` tracks
-    a moving branch; pinning a release tag avoids surprise breakage on deploy.
