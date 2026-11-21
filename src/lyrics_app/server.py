@@ -399,6 +399,8 @@ async def get_lyrics(id: str) -> dict[str, Any]:
 async def refresh(id: str) -> dict[str, Any]:
     """Forget the cached result for a track and fetch again (e.g. wrong match)."""
     track = (entries.get(id) or {}).get("track") or seen_tracks.get(id)
+    if job := jobs.pop(id, None):  # else the fresh lookup can't start and the song hangs
+        job.cancel()
     entries.pop(id, None)
     _cache_path(id).unlink(missing_ok=True)
     if track:

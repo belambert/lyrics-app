@@ -352,7 +352,8 @@ stateDiagram-v2
     error --> pending : retry
 ```
 
-`↻ Refetch` deletes the entry and its cache file, so the next poll starts over.
+`↻ Refetch` cancels any running job and deletes the entry and its cache file, so
+the next poll starts over.
 `✎ Paste lyrics` replaces the entry with `source=manual`, cancels any running job
 and translates the pasted text.
 
@@ -410,7 +411,7 @@ flowchart LR
 
 ## Testing
 
-There are 30 pytest tests. `tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
+`tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
 `CACHE_DIR` before anything imports `server.py`. Server tests use FastAPI's
 `TestClient` against the mock player; lyrics tests swap `httpx.AsyncClient` for one
 with an `httpx.MockTransport`. The front end has no tests.
