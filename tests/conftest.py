@@ -1,10 +1,7 @@
-import os
 import tempfile
+from pathlib import Path
 
-# server.py reads these at import time; set them first so a local .env can't leak in
-os.environ.update(
-    LYRICS_MOCK="1",
-    CACHE_DIR=tempfile.mkdtemp(),
-    PASSWORD="",
-    PUBLIC_URL="",
-)
+from lyrics_app import server
+from lyrics_app.config import Settings
+
+server.configure(Settings(mock=True, cache_dir=Path(tempfile.mkdtemp())))

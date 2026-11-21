@@ -67,16 +67,19 @@ flowchart LR
 
 | Module           | Responsibility                                                                         |
 |------------------|----------------------------------------------------------------------------------------|
-| `server.py`      | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
+| `config.py`      | `Settings`: every option, read once from the environment and `.env`                    |
+| `server.py`      | FastAPI app and middleware, in-memory track state, background jobs, prefetch           |
 | `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing, mock data                |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
 | `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
 | `static/app.js`  | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
 
-Configuration comes from environment variables, loaded from `.env` by `server.py`
-before it imports the other modules, because each module reads its settings at
-import time.
+`main()` builds a `Settings` from the environment (falling back to `.env`) and
+hands it to `server.configure()`, which sets up the cache folder, the Spotify login
+and the player. Other modules never read the environment: `translate.py` takes the
+`Settings`, `lyrics.py` takes the repo name, and `spotify_api.configure()` takes the
+client ID.
 
 ## Classes and Data
 
@@ -396,8 +399,9 @@ flowchart LR
 
 ## Testing
 
-`tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
-`CACHE_DIR` before anything imports `server.py`. Server tests use FastAPI's
+`tests/conftest.py` configures the server with mock-mode `Settings` and a
+temporary cache folder, so a local `.env` never affects tests; a test changes a
+setting by swapping in a modified copy. Server tests use FastAPI's
 `TestClient` against the mock player; lyrics tests swap `httpx.AsyncClient` for one
 with an `httpx.MockTransport`. The front end has no tests.
 
@@ -437,11 +441,6 @@ Ordered roughly by value for effort.
    (which keep the JSON cache format unchanged) and `Literal` or `StrEnum`
    statuses would let mypy catch typos like a misspelt status. Adding a `Player`
    `Protocol` makes the players' shared interface explicit.
-7. **Load settings once.** Every module reads `os.getenv` at import time, which is
-   why `server.py` must call `load_dotenv` before its other imports and why
-   `conftest.py` must set variables before importing. A small `Settings` object
-   built in `main()` and passed down would remove the import-order dependency and
-   the `noqa: E402` lines.
 8. **Rename `_get_entry`.** It loads from disk and starts background jobs, which
    the name hides. `_ensure_entry` says what it does.
 10. **Share HTTP clients.** Each Spotify, LRCLIB, GitHub and OpenRouter call opens
@@ -464,6 +463,6 @@ Ordered roughly by value for effort.
 ### Tooling
 
 14. **Run mypy in CI.** The code is mostly annotated already; a `mypy src` step in
-    `lint.yml` keeps it that way and pairs well with item 7.
+    `lint.yml` keeps it that way.
 15. **Pin the deploy action.** `superfly/flyctl-actions/setup-flyctl@master` tracks
     a moving branch; pinning a release tag avoids surprise breakage on deploy.
