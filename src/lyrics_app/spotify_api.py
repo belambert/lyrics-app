@@ -146,7 +146,8 @@ class RateLimited(Exception):
 async def now_playing() -> NowPlaying | None:
     """What's playing on any of your devices, shaped like player.py's results. None if logged out."""
     started = time.time()
-    r = await _call("GET", "/currently-playing")
+    # a market turns on relinking info: linked_from names the track that was asked for
+    r = await _call("GET", "/currently-playing", market="from_token")
     if r is None:
         return None
     sampled_at = (
@@ -196,7 +197,7 @@ async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
 
 def _track(t: dict[str, Any]) -> Track:
     images = t["album"].get("images") or []
-    return {
+    track: Track = {
         "id": t["uri"],
         "name": t["name"],
         "artist": t["artists"][0]["name"] if t["artists"] else "",
@@ -204,3 +205,7 @@ def _track(t: dict[str, Any]) -> Track:
         "duration_ms": t["duration_ms"],
         "artwork_url": images[0]["url"] if images else None,
     }
+    # Spotify swaps in another release when the requested one can't play in your country
+    if linked := t.get("linked_from"):
+        track["linked_id"] = linked["uri"]
+    return track

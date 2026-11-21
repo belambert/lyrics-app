@@ -19,6 +19,7 @@ class Track(TypedDict):
     album: str
     duration_ms: int
     artwork_url: str | None
+    linked_id: NotRequired[str]  # the release that was asked for, when Spotify played another
 
 
 class NowPlaying(TypedDict):
