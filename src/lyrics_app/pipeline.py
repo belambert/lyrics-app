@@ -16,7 +16,7 @@ from . import spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
-from .models import Entry, Lyrics, LyricsResult, NowPlaying, Track, View
+from .models import Lyrics, LyricsResult, NowPlaying, Track, TrackLyrics, View
 
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
@@ -46,14 +46,14 @@ class Pipeline:
 
     def view(self, track_id: str) -> View | None:
         """What a page showing this track gets: its entry, and whether it's done changing."""
-        e = self.ensure(track_id)
-        if e is None:
+        tl = self.ensure(track_id)
+        if tl is None:
             return None
         self.undefer(track_id)  # pages only ask about the song they're showing
-        if not self.settings.mock and self._repo_check_due(track_id, e):
+        if not self.settings.mock and self._repo_check_due(track_id, tl):
             self._start(track_id, self._recheck_repo)
-        stages_done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE
-        return {**e, "done": stages_done and not self._busy(track_id)}
+        stages_done = tl["lyrics"]["status"] in DONE and tl["translation"]["status"] in DONE
+        return {**tl, "done": stages_done and not self._busy(track_id)}
 
     def playing(self, info: NowPlaying) -> None:
         """Note what's playing; a song that just started gets another go at a failed stage."""
@@ -73,10 +73,10 @@ class Pipeline:
         # track change it can still point at the song that just started
         if not self.upcoming_id or self.upcoming_id == current:
             return None
-        e = self.cache.get(self.upcoming_id)
-        if not e:
+        tl = self.cache.get(self.upcoming_id)
+        if not tl:
             return None
-        lyrics, trans = e["lyrics"]["status"], e["translation"]["status"]
+        lyrics, trans = tl["lyrics"]["status"], tl["translation"]["status"]
         if lyrics in ("not_found", "error") or trans == "error":
             return "failed"
         if lyrics == "ready" and (trans in DONE or trans == "deferred"):
@@ -85,8 +85,8 @@ class Pipeline:
 
     def track(self, track_id: str) -> Track | None:
         """Metadata for a track that's been playing or queued; None if never seen."""
-        e = self.cache.get(track_id)
-        return e["track"] if e else self.seen.get(track_id)
+        tl = self.cache.get(track_id)
+        return tl["track"] if tl else self.seen.get(track_id)
 
     def refetch(self, track_id: str) -> None:
         """Forget a track's result so the next view looks it up again (e.g. a wrong match)."""
@@ -99,44 +99,44 @@ class Pipeline:
     def use_custom(self, track: Track, lyrics: Lyrics) -> None:
         """Replace a track's lyrics with ones the user pasted, and translate those."""
         track_id = track["id"]
-        e: Entry = {"track": track, "lyrics": lyrics, "translation": {"status": "pending"}}
+        tl: TrackLyrics = {"track": track, "lyrics": lyrics, "translation": {"status": "pending"}}
         self._cancel(track_id)  # drop any lookup or translation still running for the old text
-        self.cache.put(track_id, e)
+        self.cache.put(track_id, tl)
         self.cache.save(track_id)
         self._start(track_id, self._translate)
 
     # ------------------------------------------------------------ job control
 
-    def ensure(self, track_id: str) -> Entry | None:
+    def ensure(self, track_id: str) -> TrackLyrics | None:
         """The track's entry, loaded from disk or with a lookup started; None if never seen."""
-        if e := self.cache.get(track_id):
-            return e
-        if e := self.cache.load(track_id):
+        if tl := self.cache.get(track_id):
+            return tl
+        if tl := self.cache.load(track_id):
             # the translation never finished (e.g. key added later) or came back empty
-            status = e.get("translation", {}).get("status")
-            if status not in ("ready", "skipped") or _translation_unusable(e):
+            status = tl.get("translation", {}).get("status")
+            if status not in ("ready", "skipped") or _translation_unusable(tl):
                 if track_id in self.deferred:
-                    e["translation"] = {"status": "deferred"}
+                    tl["translation"] = {"status": "deferred"}
                 else:
-                    self._queue_translation(track_id, e)
-            return e
+                    self._queue_translation(track_id, tl)
+            return tl
         if not (track := self.seen.get(track_id)):
             return None
-        e = {"track": track, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
-        self.cache.put(track_id, e)
+        tl = {"track": track, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
+        self.cache.put(track_id, tl)
         self._start(track_id, self._lookup)
-        return e
+        return tl
 
     def retry_failed(self, track_id: str) -> bool:
         """Restart whichever stage failed. False if nothing failed or a job is running."""
-        e = self.cache.get(track_id)
-        if not e or self._busy(track_id):
+        tl = self.cache.get(track_id)
+        if not tl or self._busy(track_id):
             return False
-        if (stage := _failed_stage(e)) == "lyrics":
-            e["lyrics"], e["translation"] = {"status": "loading"}, {"status": "pending"}
+        if (stage := _failed_stage(tl)) == "lyrics":
+            tl["lyrics"], tl["translation"] = {"status": "loading"}, {"status": "pending"}
             self._start(track_id, self._lookup)
         elif stage == "translation" and track_id not in self.deferred:
-            self._queue_translation(track_id, e)
+            self._queue_translation(track_id, tl)
         else:
             return False
         return True
@@ -144,8 +144,8 @@ class Pipeline:
     def undefer(self, track_id: str) -> None:
         """Translate a track prefetched while shuffling, now that it's sure to play."""
         self.deferred.discard(track_id)
-        if (e := self.cache.get(track_id)) and e["translation"]["status"] == "deferred":
-            self._queue_translation(track_id, e)
+        if (tl := self.cache.get(track_id)) and tl["translation"]["status"] == "deferred":
+            self._queue_translation(track_id, tl)
 
     async def prefetch_loop(self) -> None:
         """Run the stages for the next queued track before it starts."""
@@ -173,13 +173,13 @@ class Pipeline:
 
         # a no-op if there's an entry; otherwise (new track, or cleared by ↻ Refetch)
         # it starts the lookup or loads the cache
-        e = self.ensure(tid)
-        if e and _failed_stage(e):
+        tl = self.ensure(tid)
+        if tl and _failed_stage(tl):
             last, tries = self._retries.setdefault(tid, [time.time(), 0])
             if tries < MAX_PREFETCH_RETRIES and time.time() - last >= RETRY_FAILED_AFTER_S:
                 self._retries[tid] = [time.time(), tries + 1]
                 self.retry_failed(tid)
-        elif e and e["lyrics"]["status"] == "ready" and e["translation"]["status"] in DONE:
+        elif tl and tl["lyrics"]["status"] == "ready" and tl["translation"]["status"] in DONE:
             self._retries.pop(tid, None)
 
     def _start(self, track_id: str, stage: Stage) -> None:
@@ -193,17 +193,17 @@ class Pipeline:
         if task := self._tasks.pop(track_id, None):
             task.cancel()
 
-    def _queue_translation(self, track_id: str, e: Entry) -> None:
-        e["translation"] = {"status": "pending"}
+    def _queue_translation(self, track_id: str, tl: TrackLyrics) -> None:
+        tl["translation"] = {"status": "pending"}
         self._start(track_id, self._translate)
 
     # ------------------------------------------------------------ stages
 
     async def _lookup(self, track_id: str) -> None:
-        e = self.cache[track_id]
+        tl = self.cache[track_id]
         start = time.monotonic()
         steps: list[str] = []
-        e["lyrics"]["steps"] = steps  # the page polls this while the lookup runs
+        tl["lyrics"]["steps"] = steps  # the page polls this while the lookup runs
 
         def note(text: str) -> None:
             steps.append(f"{time.monotonic() - start:.1f}s  {text}")
@@ -214,57 +214,57 @@ class Pipeline:
                 await asyncio.sleep(0.4)
                 found = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
             else:
-                found = await fetch_lyrics(e["track"], note, repo=self.settings.lyrics_repo)
+                found = await fetch_lyrics(tl["track"], note, repo=self.settings.lyrics_repo)
         except Exception as ex:
-            e["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
-            e["translation"] = {"status": "skipped"}
+            tl["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+            tl["translation"] = {"status": "skipped"}
             return
         if not found:
-            e["lyrics"] = {"status": "not_found"}
-            e["translation"] = {"status": "skipped"}
+            tl["lyrics"] = {"status": "not_found"}
+            tl["translation"] = {"status": "skipped"}
             return
         await self._use_lyrics(track_id, found)
 
     async def _recheck_repo(self, track_id: str) -> None:
         """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
         self._repo_checked[track_id] = time.time()
-        e = self.cache[track_id]
-        if found := await fetch_repo(e["track"], lambda _: None, repo=self.settings.lyrics_repo):
+        tl = self.cache[track_id]
+        if found := await fetch_repo(tl["track"], lambda _: None, repo=self.settings.lyrics_repo):
             await self._use_lyrics(track_id, found)
 
     async def _use_lyrics(self, track_id: str, found: LyricsResult) -> None:
-        e = self.cache[track_id]
-        e["lyrics"] = {"status": "ready", **found}
+        tl = self.cache[track_id]
+        tl["lyrics"] = {"status": "ready", **found}
         self.cache.save(track_id)
         if track_id in self.deferred:
-            e["translation"] = {"status": "deferred"}
+            tl["translation"] = {"status": "deferred"}
             return
         await self._translate(track_id)
 
     async def _translate(self, track_id: str) -> None:
-        e = self.cache[track_id]
-        lyr = e["lyrics"]
+        tl = self.cache[track_id]
+        lyr = tl["lyrics"]
         texts = [l["text"] for l in lyr["lines"]]
         if lyr.get("instrumental") or not any(t.strip() for t in texts):
-            e["translation"] = {"status": "skipped"}
+            tl["translation"] = {"status": "skipped"}
             return
         if self.settings.mock:
             await asyncio.sleep(1.5)  # pretend we're calling the model
-            e["translation"] = {"status": "ready", **MOCK_TRANSLATION}
+            tl["translation"] = {"status": "ready", **MOCK_TRANSLATION}
             return
         if not translate.available(self.settings):
-            e["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}
+            tl["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}
             return
 
-        e["translation"] = {"status": "loading"}
+        tl["translation"] = {"status": "loading"}
         attempts: list[dict[str, Any]] = []
         try:
             result = await translate.translate_lines(
-                texts, e["track"]["name"], e["track"]["artist"], self.settings, attempts
+                texts, tl["track"]["name"], tl["track"]["artist"], self.settings, attempts
             )
-            e["translation"] = {"status": "ready", **result}
+            tl["translation"] = {"status": "ready", **result}
         except Exception as ex:
-            e["translation"] = {
+            tl["translation"] = {
                 "status": "error",
                 "error": f"{type(ex).__name__}: {ex}",
                 "debug": {
@@ -276,9 +276,9 @@ class Pipeline:
             }
         self.cache.save(track_id)
 
-    def _repo_check_due(self, track_id: str, e: Entry) -> bool:
+    def _repo_check_due(self, track_id: str, tl: TrackLyrics) -> bool:
         """Whether a song still lacking synced lyrics should look for a new lrc-lyrics file."""
-        lyr = e["lyrics"]
+        lyr = tl["lyrics"]
         manual = lyr.get("source") == "manual"
         unsynced = lyr["status"] == "ready" and not lyr.get("synced") and not manual
         return (unsynced or lyr["status"] == "not_found") and (
@@ -286,20 +286,20 @@ class Pipeline:
         )
 
 
-def _failed_stage(e: Entry) -> str | None:
+def _failed_stage(tl: TrackLyrics) -> str | None:
     """Which stage hit an error worth retrying. 'not_found' isn't one: asking again won't help."""
-    if e["lyrics"]["status"] == "error":
+    if tl["lyrics"]["status"] == "error":
         return "lyrics"
-    if e["translation"]["status"] == "error":
+    if tl["translation"]["status"] == "error":
         return "translation"
     return None
 
 
-def _translation_unusable(e: Entry) -> bool:
+def _translation_unusable(tl: TrackLyrics) -> bool:
     """A 'ready' translation with nothing in it: a bad model reply that got cached earlier."""
-    t = e.get("translation", {})
+    t = tl.get("translation", {})
     return (
         t.get("status") == "ready"
-        and any(l["text"].strip() for l in e["lyrics"]["lines"])
+        and any(l["text"].strip() for l in tl["lyrics"]["lines"])
         and not any((s or "").strip() for s in t.get("translations", []))
     )

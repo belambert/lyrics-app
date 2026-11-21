@@ -159,7 +159,7 @@ classDiagram
         sampled_at: float  "ms, server clock"
         error: str
     }
-    class Entry {
+    class TrackLyrics {
         track: Track
         lyrics: Lyrics
         translation: Translation
@@ -186,15 +186,16 @@ classDiagram
         debug: dict
     }
     NowPlaying --> Track
-    Entry --> Track
-    Entry --> Lyrics
-    Entry --> Translation
+    TrackLyrics --> Track
+    TrackLyrics --> Lyrics
+    TrackLyrics --> Translation
     Lyrics --> "*" Line
 ```
 
 `/api/now` adds `next_status` and `server_time` to `NowPlaying`; `/api/lyrics`
-returns an `Entry` plus `done`. An `Entry` is also exactly what's written to
-`cache/<track id>.json`, but only once its lyrics are `ready`.
+returns a `TrackLyrics` plus `done` (the `View` type). A `TrackLyrics` is also
+exactly what's written to `cache/<track id>.json`, but only once its lyrics are
+`ready`.
 
 ### Server State
 
@@ -207,13 +208,13 @@ disk.
 classDiagram
     class Pipeline {
         +cache: LyricsCache
-        +view(track_id) Entry
+        +view(track_id) TrackLyrics
         +playing(info)
         +next_status(current) str
         +track(track_id) Track
         +refetch(track_id)
         +use_custom(track_id, lyrics)
-        +ensure(track_id) Entry
+        +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
         +undefer(track_id)
         +prefetch_loop()
@@ -222,8 +223,8 @@ classDiagram
         -_translate(track_id)
     }
     class LyricsCache {
-        +get(track_id) Entry
-        +load(track_id) Entry
+        +get(track_id) TrackLyrics
+        +load(track_id) TrackLyrics
         +put(track_id, entry)
         +save(track_id)
         +forget(track_id)
@@ -301,8 +302,9 @@ sequenceDiagram
 ### Lyrics Lookup and Translation
 
 The first `/api/lyrics` request for a track reaches `Pipeline.view()`, which
-creates its `Entry` and starts the lookup stage (`_lookup`) as a background job. The page polls every second until `done`, showing the
-lookup steps as they arrive.
+creates its `TrackLyrics` and starts the lookup stage (`_lookup`) as a background
+job. The page polls every second until `done`, showing the lookup steps as they
+arrive.
 
 ```mermaid
 sequenceDiagram
@@ -316,15 +318,15 @@ sequenceDiagram
     B->>S: GET /api/lyrics?id=…
     S->>C: cached?
     alt cached
-        C-->>S: Entry
+        C-->>S: TrackLyrics
         opt translation unfinished or empty
             S->>T: start _translate job
         end
     else not cached
-        S->>S: Entry(lyrics=loading, translation=pending)
+        S->>S: TrackLyrics(lyrics=loading, translation=pending)
         S->>L: start _lookup job: fetch_lyrics(track, note)
     end
-    S-->>B: Entry, done=false
+    S-->>B: TrackLyrics, done=false
 
     Note over L: lrc-lyrics on GitHub, then LRCLIB
     L-->>S: Lyrics or None
@@ -339,7 +341,7 @@ sequenceDiagram
 
     loop every 1 s until done
         B->>S: GET /api/lyrics?id=…
-        S-->>B: Entry (+ steps while loading)
+        S-->>B: TrackLyrics (+ steps while loading)
     end
     B->>B: render()
 ```
@@ -367,7 +369,7 @@ retry follows, and every attempt is recorded for the debugging panel.
 
 ### Status Lifecycle
 
-`Entry.lyrics.status`:
+`TrackLyrics.lyrics.status`:
 
 ```mermaid
 stateDiagram-v2
@@ -379,7 +381,7 @@ stateDiagram-v2
     error --> loading : retry on track start or prefetch
 ```
 
-`Entry.translation.status`, which starts once the lyrics are `ready` (or is
+`TrackLyrics.translation.status`, which starts once the lyrics are `ready` (or is
 `skipped` if they aren't):
 
 ```mermaid

@@ -87,7 +87,7 @@ class Translation(TypedDict):
     debug: NotRequired[dict[str, object]]  # what the debugging panel shows after an error
 
 
-class Entry(TypedDict):
+class TrackLyrics(TypedDict):
     """Everything known about one track; also exactly what's saved to its cache file."""
 
     track: Track
@@ -95,7 +95,7 @@ class Entry(TypedDict):
     translation: Translation
 
 
-class View(Entry):
-    """An Entry as /api/lyrics returns it."""
+class View(TrackLyrics):
+    """A TrackLyrics as /api/lyrics returns it."""
 
     done: bool  # nothing left to wait for, so the page can stop polling
