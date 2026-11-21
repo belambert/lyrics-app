@@ -106,7 +106,6 @@ function setNextIndicator(status) {
 function handleNow(info) {
   setNextIndicator(info.next_status);
   switch (info.state) {
-    case "not_running": return idle("Spotify isn’t open", "Open Spotify and play a song.");
     case "stopped": return idle("Nothing playing", "Press play in Spotify.");
     case "error": return idle("Couldn’t read Spotify", info.error);
   }

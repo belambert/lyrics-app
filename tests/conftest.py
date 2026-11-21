@@ -7,5 +7,4 @@ os.environ.update(
     CACHE_DIR=tempfile.mkdtemp(),
     PASSWORD="",
     PUBLIC_URL="",
-    PLAYER="auto",
 )

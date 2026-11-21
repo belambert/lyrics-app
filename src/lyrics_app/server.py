@@ -43,10 +43,9 @@ from .lyrics import (  # noqa: E402
     parse_lrc,
     parse_plain,
 )
-from .player import MockPlayer, SpotifyPlayer, WebApiPlayer  # noqa: E402
+from .player import MockPlayer, WebApiPlayer  # noqa: E402
 
 MOCK = os.getenv("LYRICS_MOCK") == "1"
-PLAYER = os.getenv("PLAYER", "auto")  # auto | applescript | web-api
 HOST = os.getenv("HOST", "127.0.0.1")  # 0.0.0.0 lets other devices on your network connect
 PORT = int(os.getenv("PORT", "5972"))  # LYRC on a phone keypad
 CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
@@ -68,9 +67,7 @@ VIEWER_IDLE_S = 60  # prefetch only while a page has polled this recently
 REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
 
 spotify_api.configure(CACHE_DIR)
-players = {"mock": MockPlayer(), "applescript": SpotifyPlayer(), "web-api": WebApiPlayer()}
-if PLAYER not in ("auto", "applescript", "web-api"):
-    raise SystemExit(f"PLAYER must be auto, applescript or web-api, not {PLAYER!r}")
+player = MockPlayer() if MOCK else WebApiPlayer()
 
 # track_id -> {"track", "lyrics", "translation"}; mirrors cache/*.json
 entries: dict[str, dict[str, Any]] = {}
@@ -84,15 +81,6 @@ last_viewed = 0.0  # when a page last polled /api/now
 repo_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
-
-
-def _player() -> MockPlayer | SpotifyPlayer | WebApiPlayer:
-    """Checked per call, so logging in to Spotify takes effect without a restart."""
-    if MOCK:
-        return players["mock"]
-    if PLAYER == "auto":
-        return players["web-api" if spotify_api.logged_in() else "applescript"]
-    return players[PLAYER]
 
 
 def _cache_path(track_id: str) -> Path:
@@ -370,7 +358,7 @@ def _password_ok(header: str) -> bool:
 async def now() -> dict[str, Any]:
     global current_id, last_viewed
     last_viewed = time.time()
-    info = await _player().now_playing()
+    info = await player.now_playing()
     current = (info.get("track") or {}).get("id")
     if (t := info.get("track")) and not info.get("is_ad"):
         seen_tracks[t["id"]] = t
@@ -450,7 +438,7 @@ class Seek(BaseModel):
 @app.post("/api/seek")
 async def seek(body: Seek) -> dict[str, bool]:
     try:
-        await _player().seek(body.position_ms)
+        await player.seek(body.position_ms)
     except Exception as ex:
         raise HTTPException(500, str(ex))
     return {"ok": True}
@@ -472,8 +460,8 @@ async def spotify_callback(code: str = "", state: str = "", error: str = "") -> 
     except Exception as ex:
         raise HTTPException(400, f"Spotify login failed: {ex}")
     return HTMLResponse(
-        "<h3>Connected to Spotify.</h3><p>Lyrics now follow any of your "
-        "devices, and upcoming songs are prefetched. You can close this tab.</p>"
+        "<h3>Connected to Spotify.</h3><p>Lyrics now follow whatever's playing on "
+        "any of your devices. You can close this tab.</p>"
     )
 
 
@@ -492,19 +480,16 @@ def main() -> None:
         print(
             f"  On your phone (same Wi-Fi): http://{_lan_ip() if HOST == '0.0.0.0' else HOST}:{PORT}"
         )
-    if not MOCK:
-        web = isinstance(_player(), WebApiPlayer)
-        print(f"  Now playing: {'Spotify Web API (any device)' if web else 'Spotify desktop app'}")
     which = translate.backend()
     print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}")
     if MOCK:
         print("  Prefetch: off (mock mode)\n")
     elif not spotify_api.enabled():
-        print("  Prefetch: off — set SPOTIFY_CLIENT_ID in .env to load the next song early\n")
+        print("  Spotify: set SPOTIFY_CLIENT_ID in .env, then restart and log in\n")
     elif not spotify_api.logged_in():
-        print(f"  Prefetch: log in once at {BASE_URL}/spotify/login\n")
+        print(f"  Spotify: log in once at {BASE_URL}/spotify/login\n")
     else:
-        print("  Prefetch: on\n")
+        print("  Spotify: logged in\n")
     if os.getenv("NO_BROWSER") != "1":
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

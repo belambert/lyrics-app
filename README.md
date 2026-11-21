@@ -2,7 +2,7 @@
 
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
-- **Now playing:** the Spotify desktop app on your Mac, read through AppleScript with no login. If you log in to the Spotify Web API (optional, see below), it follows any of your devices instead.
+- **Now playing:** the Spotify Web API, so it follows whatever's playing on any of your devices: phone, speaker or desktop app. It needs a one-time login (see below).
 - **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh). A song with only plain lyrics, or none, checks lrc-lyrics again when you open it (at most every 10 minutes), so a newly added file shows up without ↻ Refetch.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default) or your Claude Code login. Results are cached in `cache/`, so replays are free.
 
@@ -21,22 +21,17 @@ Translations need access to a model, in one of two ways:
 
 With the default `TRANSLATE_BACKEND=auto`, the app uses the first of these that's set up, in that order. The terminal prints which one it picked when the app starts.
 
-### Spotify login (optional)
+### Spotify login
 
-Logging in to the Spotify Web API does two things the AppleScript connection can't:
-
-- **Any device:** lyrics follow whatever's playing on your account, whether it's on your phone, a speaker or the desktop app.
-- **Prefetching:** the next song in your queue gets its lyrics and translation loaded early.
-
-It takes a one-time setup:
+The app reads what's playing from the Spotify Web API, which takes a one-time setup:
 
 1. At the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an app. Add `http://127.0.0.1:5972/spotify/callback` as a redirect URI (change the port if you set `PORT`) and tick **Web API**.
 2. Put the app's client ID in `.env` as `SPOTIFY_CLIENT_ID`. There's no client secret to manage.
 3. Run `uv run lyrics`, then open `http://127.0.0.1:5972/spotify/login` once and approve. The login is saved in `cache/`.
 
-Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts. This only happens while the lyrics page is open, so songs you play without watching don't use up translations. With shuffle on, Spotify's queue often doesn't match what actually plays next, so the app fetches only the lyrics early and translates the song once it starts.
+Once you're logged in, the next song in your queue gets its lyrics and translation loaded early. Every 10 seconds the app checks the first track in your queue and starts fetching its lyrics and translation, so they're ready when the song starts. This only happens while the lyrics page is open, so songs you play without watching don't use up translations. With shuffle on, Spotify's queue often doesn't match what actually plays next, so the app fetches only the lyrics early and translates the song once it starts.
 
-Once you're logged in, the app reads what's playing from the Web API instead of AppleScript. It asks Spotify every 2 seconds, so a song change can take up to 2 seconds to show up. Set `PLAYER=applescript` to keep using the desktop app. Clicking a line to seek through the Web API needs Spotify Premium. If you logged in before seeking was supported, open `/spotify/login` again to grant it.
+The app asks Spotify what's playing every 2 seconds, so a song change can take up to 2 seconds to show up. Clicking a line to seek through the Web API needs Spotify Premium. If you logged in before seeking was supported, open `/spotify/login` again to grant it.
 
 ## Run
 
@@ -44,8 +39,6 @@ Once you're logged in, the app reads what's playing from the Web API instead of 
 uv run lyrics                 # opens http://localhost:5972
 # or: uv run python -m lyrics_app
 ```
-
-The first time you run it, macOS will ask whether your terminal can control Spotify. Click **Allow**. If you missed the prompt, turn it on under System Settings → Privacy & Security → Automation.
 
 To work on the UI without Spotify, use mock mode:
 
@@ -59,13 +52,13 @@ To open the page from your phone on the same Wi-Fi, let the server accept connec
 
     HOST=0.0.0.0 uv run lyrics
 
-Or put `HOST=0.0.0.0` in `.env`. The terminal prints the address to open on your phone, like `http://10.0.0.206:5972`. If macOS asks whether Python can accept incoming connections, click **Allow**. With the Spotify login set up, the lyrics follow music playing on the phone itself.
+Or put `HOST=0.0.0.0` in `.env`. The terminal prints the address to open on your phone, like `http://10.0.0.206:5972`. If macOS asks whether Python can accept incoming connections, click **Allow**. The lyrics follow music playing on the phone itself.
 
 Anyone on your Wi-Fi can open the page too. There's no password, so only do this on networks you trust. The Spotify login has to happen on the Mac, at `http://127.0.0.1:5972/spotify/login`, because that's the only address Spotify accepts.
 
 ## Hosting on Fly.io
 
-The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. Hosted, it reads playback from the Spotify Web API and translates with your OpenRouter key, since the Claude Code login only exists on your Mac. The app stops when nobody's watching and starts again on the next visit.
+The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. Hosted, it translates with your OpenRouter key, since the Claude Code login only exists on your Mac. The app stops when nobody's watching and starts again on the next visit.
 
 One-time setup:
 
@@ -112,9 +105,8 @@ Tests run in mock mode, so they don't need Spotify, a translation backend or a `
 ## How it works
 
 ```
-Spotify app --AppleScript--+
-                           +--> server.py --lrc-lyrics, LRCLIB--> synced lyrics (LRC)
-Spotify Web API -----------+        |------LLM-------> translations (cached)
+Spotify Web API --> server.py --lrc-lyrics, LRCLIB--> synced lyrics (LRC)
+                        |------LLM-------> translations (cached)
 browser <--- polls /api/now every 500ms, counts time between polls,
              highlights the line whose timestamp has passed
 ```
@@ -123,11 +115,11 @@ All code lives in the `src/lyrics_app/` package:
 
 | File | What it does |
 |---|---|
-| `player.py` | Now playing and seek, through AppleScript or the Web API, plus the mock player |
+| `player.py` | Now playing and seek through the Web API, plus the mock player |
 | `lyrics.py` | lrc-lyrics lookup by Spotify ID, LRCLIB lookup (exact match, then fuzzy search), lyrics.ovh fallback, and the LRC parser |
 | `translate.py` | Translates the whole song in one model call, keeping lines 1:1 |
 | `prompts/` | The translation prompts, as text files with `$placeholders` |
-| `spotify_api.py` | Optional Spotify Web API login, now playing on any device, seek, and the next queued track |
+| `spotify_api.py` | Spotify Web API login, now playing on any device, seek, and the next queued track |
 | `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
 | `static/` | The UI: plain HTML, CSS and JS, no build step |
 
@@ -143,8 +135,7 @@ All code lives in the `src/lyrics_app/` package:
 | `CLAUDE_CLI_MODEL` | `haiku` | Model alias or ID for the `claude-cli` backend |
 | `CLAUDE_BIN` | `claude` | Path to Claude Code, if it isn't on your PATH |
 | `TARGET_LANGUAGE` | `English` | Any language works |
-| `SPOTIFY_CLIENT_ID` | none | Turns on the Spotify login: any device, plus prefetching (see above) |
-| `PLAYER` | `auto` | `auto` (Web API when logged in, else AppleScript), `applescript` or `web-api` |
+| `SPOTIFY_CLIENT_ID` | none | Required outside mock mode, for the Spotify login (see above) |
 | `HOST` | `127.0.0.1` | Set to `0.0.0.0` to open the page from other devices on your network (see "On your phone") |
 | `PORT` | `5972` | "LYRC" on a phone keypad |
 | `PASSWORD` | none | Asks for this password before showing the page (any username works) |

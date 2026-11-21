@@ -1,9 +1,8 @@
 """Talks to the Spotify Web API: what's playing on any device, seeking, and the queue.
 
 Logs in once with the PKCE flow (needs only a client ID, no secret) and keeps
-the token in the cache folder. It's optional: without SPOTIFY_CLIENT_ID the app
-reads the desktop app through AppleScript instead and can't fetch lyrics ahead
-of time.
+the token in the cache folder. Outside mock mode, it's the only way the app
+knows what's playing.
 """
 
 from __future__ import annotations
