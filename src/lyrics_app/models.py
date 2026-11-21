@@ -35,6 +35,17 @@ class Line(TypedDict):
     text: str
 
 
+class Step(TypedDict):
+    """One attempt in a lyrics lookup, as the page lists it."""
+
+    t: float  # seconds into the lookup
+    source: str  # "GitHub" or "LRCLIB"
+    method: str
+    query: str  # the search terms or id sent
+    outcome: Literal["trying", "found", "missed", "failed"]
+    detail: NotRequired[str]
+
+
 class LyricsResult(TypedDict):
     """A successful lookup, as `lyrics.py` returns it; the pipeline adds the status."""
 
@@ -54,7 +65,7 @@ class Lyrics(TypedDict):
     lines: NotRequired[list[Line]]
     source: NotRequired[Literal["github"]]
     source_id: NotRequired[int | None]
-    steps: NotRequired[list[str]]  # progress notes while "loading"
+    steps: NotRequired[list[Step]]  # how the lookup went; kept after it ends
     error: NotRequired[str]
 
 
