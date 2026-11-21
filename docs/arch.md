@@ -27,7 +27,7 @@ Either way it reads playback from the Spotify Web API, after a one-time login.
 ```mermaid
 flowchart LR
     subgraph Browser
-        UI["static/app.js<br/>index.html, style.css"]
+        UI["static/app.js + ES modules<br/>index.html, style.css"]
     end
 
     subgraph Server["lyrics_app (one process)"]
@@ -81,7 +81,20 @@ flowchart LR
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
 | `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
-| `static/app.js`  | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
+| `static/*.js`    | The page, as native ES modules (see below)                                             |
+
+The page loads `static/app.js` with `<script type="module">`; it imports the rest,
+with no build step:
+
+| Module             | Responsibility                                                       |
+|--------------------|----------------------------------------------------------------------|
+| `app.js`           | Entry point: wires up the controls and starts polling                |
+| `state.js`         | The shared state object `S`, constants and `localStorage` helpers    |
+| `timing.js`        | `position()` clock interpolation and `findLine()`; no DOM, so tested |
+| `poll.js`          | `/api/now` polling, track changes, `loadLyrics()`                    |
+| `render.js`        | `render()`, highlighting, scrolling, `tick()`, the progress bar      |
+| `controls.js`      | Offset, toggles, keyboard shortcuts, refetch, paste, click to seek   |
+| `wake.js`          | Screen wake lock while playing                                       |
 
 `main()` builds a `Settings` from the environment (falling back to `.env`) and
 hands it to `server.configure()`, which sets up the cache folder, the Spotify login
@@ -277,14 +290,14 @@ Because this state lives in memory, the hosted app must run on exactly one machi
 The page asks `/api/now` every 500 ms. The server timestamps each sample, and the
 page converts that to its own clock using `server_time`, so a phone whose clock
 disagrees with the server still highlights on time. Between polls, `position()`
-extrapolates from the last sample. Corrections under 250 ms are ignored to avoid
+(`timing.js`) extrapolates from the last sample. Corrections under 250 ms are ignored to avoid
 flicker. `tick()` schedules itself for the next line's timestamp rather than
 running every frame, so a paused song costs nothing.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as app.js
+    participant B as poll.js
     participant S as server.py
     participant P as Player
     participant Sp as Spotify
@@ -305,7 +318,7 @@ sequenceDiagram
         opt track id changed
             B->>B: newTrack() → loadLyrics()
         end
-        B->>B: tick(): highlight, schedule next tick at next line
+        B->>B: render.tick(): highlight, schedule next tick at next line
     end
 ```
 
@@ -319,7 +332,7 @@ arrive.
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as app.js
+    participant B as poll.js
     participant S as Pipeline
     participant C as LyricsCache
     participant L as lyrics.py
@@ -353,7 +366,7 @@ sequenceDiagram
         B->>S: GET /api/lyrics?id=…
         S-->>B: TrackLyrics (+ steps while loading)
     end
-    B->>B: render()
+    B->>B: render.render()
 ```
 
 The lookup chain in `lyrics.fetch_lyrics`:
@@ -472,7 +485,10 @@ temporary cache folder, so a local `.env` never affects tests; a test changes a
 setting by swapping in a modified copy. Pipeline tests build a fresh `Pipeline`
 and cache folder each; server tests use FastAPI's `TestClient` against the mock
 player; lyrics and translation tests pass in an `httpx.AsyncClient` with an
-`httpx.MockTransport`, so they never reach the network. The front end has no tests.
+`httpx.MockTransport`, so they never reach the network. The front end's pure
+modules have `node:test` tests in `tests/js/`, which `tests/test_frontend.py` runs
+under pytest with the `node` already on GitHub's runners (no packages); it's skipped
+where `node` isn't installed.
 
 ## Suggested Improvements
 
@@ -496,7 +512,3 @@ Ordered roughly by value for effort.
     changes would cut requests and show results sooner; keeping the 500 ms
     position poll as-is is fine, since the Web API player only refreshes every 2 s
     anyway.
-12. **Split `app.js`.** At 557 lines with one shared state object `S`, it's
-    approaching the size where native ES modules (timing, polling, rendering,
-    controls) would help, still with no build step. Pure pieces like `position()`
-    and `findLine()` could then get tests.
