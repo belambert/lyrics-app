@@ -1,0 +1,302 @@
+"""Moves each track through its two stages, lyrics lookup and then translation.
+
+The stages run as background jobs, at most one per track, and write their results
+to a LyricsCache; pages poll for the status. A prefetch loop runs the stages for
+the next queued track before it starts.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+from . import spotify_api, translate
+from .cache import LyricsCache
+from .config import Settings
+from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
+
+PREFETCH_EVERY_S = 10
+RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
+MAX_PREFETCH_RETRIES = 3
+VIEWER_IDLE_S = 60  # prefetch only while a page has polled this recently
+REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
+
+DONE = {"ready", "skipped", "disabled", "error", "not_found"}
+
+Entry = dict[str, Any]
+Stage = Callable[[str], Coroutine[Any, Any, None]]
+
+
+class Pipeline:
+    def __init__(self, cache: LyricsCache, settings: Settings) -> None:
+        self.cache = cache
+        self.settings = settings
+        self.seen: dict[str, dict[str, Any]] = {}  # track metadata from playback and the queue
+        self.deferred: set[str] = set()  # prefetched while shuffling: translate once it plays
+        self.current_id: str | None = None  # track last seen playing, to notice a new one
+        self.upcoming_id: str | None = None  # next track in the queue, set by the prefetch loop
+        self.last_viewed = 0.0  # when a page last reported what's playing
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._retries: dict[str, list[float]] = {}  # track_id -> [last attempt time, retries]
+        self._repo_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
+
+    # ------------------------------------------------------------ for the routes
+
+    def view(self, track_id: str) -> Entry | None:
+        """What a page showing this track gets: its entry, and whether it's done changing."""
+        e = self.ensure(track_id)
+        if e is None:
+            return None
+        self.undefer(track_id)  # pages only ask about the song they're showing
+        if not self.settings.mock and self._repo_check_due(track_id, e):
+            self._start(track_id, self._recheck_repo)
+        stages_done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE
+        return {**e, "done": stages_done and not self._busy(track_id)}
+
+    def playing(self, info: dict[str, Any]) -> None:
+        """Note what's playing; a song that just started gets another go at a failed stage."""
+        self.last_viewed = time.time()
+        t = info.get("track")
+        if not t or info.get("is_ad"):
+            return
+        self.seen[t["id"]] = t
+        if t["id"] != self.current_id:
+            self.current_id = t["id"]
+            self.undefer(t["id"])
+            self.retry_failed(t["id"])
+
+    def next_status(self, current: str | None) -> str | None:
+        """How the queued track's prefetch went: "ready", "failed", or None (working, or none)."""
+        # the loop only refreshes upcoming_id every few seconds, so right after a
+        # track change it can still point at the song that just started
+        if not self.upcoming_id or self.upcoming_id == current:
+            return None
+        e = self.cache.get(self.upcoming_id)
+        if not e:
+            return None
+        lyrics, trans = e["lyrics"]["status"], e["translation"]["status"]
+        if lyrics in ("not_found", "error") or trans == "error":
+            return "failed"
+        if lyrics == "ready" and (trans in DONE or trans == "deferred"):
+            return "ready"
+        return None
+
+    def track(self, track_id: str) -> dict[str, Any] | None:
+        """Metadata for a track that's been playing or queued; None if never seen."""
+        return (self.cache.get(track_id) or {}).get("track") or self.seen.get(track_id)
+
+    def refetch(self, track_id: str) -> None:
+        """Forget a track's result so the next view looks it up again (e.g. a wrong match)."""
+        track = self.track(track_id)
+        self._cancel(track_id)  # else the fresh lookup can't start and the song hangs
+        self.cache.forget(track_id)
+        if track:
+            self.seen[track_id] = track
+
+    def use_custom(self, track_id: str, lyrics: dict[str, Any]) -> None:
+        """Replace a track's lyrics with ones the user pasted, and translate those."""
+        e = {"track": self.track(track_id), "lyrics": lyrics, "translation": {"status": "pending"}}
+        self._cancel(track_id)  # drop any lookup or translation still running for the old text
+        self.cache.put(track_id, e)
+        self.cache.save(track_id)
+        self._start(track_id, self._translate)
+
+    # ------------------------------------------------------------ job control
+
+    def ensure(self, track_id: str) -> Entry | None:
+        """The track's entry, loaded from disk or with a lookup started; None if never seen."""
+        if e := self.cache.get(track_id):
+            return e
+        if e := self.cache.load(track_id):
+            # the translation never finished (e.g. key added later) or came back empty
+            status = e.get("translation", {}).get("status")
+            if status not in ("ready", "skipped") or _translation_unusable(e):
+                if track_id in self.deferred:
+                    e["translation"] = {"status": "deferred"}
+                else:
+                    self._queue_translation(track_id, e)
+            return e
+        if not (track := self.seen.get(track_id)):
+            return None
+        e = {"track": track, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
+        self.cache.put(track_id, e)
+        self._start(track_id, self._lookup)
+        return e
+
+    def retry_failed(self, track_id: str) -> bool:
+        """Restart whichever stage failed. False if nothing failed or a job is running."""
+        e = self.cache.get(track_id)
+        if not e or self._busy(track_id):
+            return False
+        if (stage := _failed_stage(e)) == "lyrics":
+            e["lyrics"], e["translation"] = {"status": "loading"}, {"status": "pending"}
+            self._start(track_id, self._lookup)
+        elif stage == "translation" and track_id not in self.deferred:
+            self._queue_translation(track_id, e)
+        else:
+            return False
+        return True
+
+    def undefer(self, track_id: str) -> None:
+        """Translate a track prefetched while shuffling, now that it's sure to play."""
+        self.deferred.discard(track_id)
+        if (e := self.cache.get(track_id)) and e["translation"]["status"] == "deferred":
+            self._queue_translation(track_id, e)
+
+    async def prefetch_loop(self) -> None:
+        """Run the stages for the next queued track before it starts."""
+        while True:
+            # nobody watching: don't spend translations
+            if time.time() - self.last_viewed <= VIEWER_IDLE_S:
+                try:
+                    await self._prefetch_next()
+                except Exception as ex:  # a flaky network shouldn't kill the loop
+                    print(f"  prefetch: {type(ex).__name__}: {ex}")
+            await asyncio.sleep(PREFETCH_EVERY_S)
+
+    async def _prefetch_next(self) -> None:
+        nxt = await spotify_api.next_track()
+        self.upcoming_id = nxt["id"] if nxt else None
+        if not nxt:
+            return
+        tid = nxt["id"]
+        self.seen[tid] = nxt
+        # on shuffle the queue is often wrong, so don't pay to translate a guess
+        if tid != self.current_id and await spotify_api.shuffling():
+            self.deferred.add(tid)
+        else:
+            self.undefer(tid)
+
+        # a no-op if there's an entry; otherwise (new track, or cleared by ↻ Refetch)
+        # it starts the lookup or loads the cache
+        e = self.ensure(tid)
+        if e and _failed_stage(e):
+            last, tries = self._retries.setdefault(tid, [time.time(), 0])
+            if tries < MAX_PREFETCH_RETRIES and time.time() - last >= RETRY_FAILED_AFTER_S:
+                self._retries[tid] = [time.time(), tries + 1]
+                self.retry_failed(tid)
+        elif e and e["lyrics"]["status"] == "ready" and e["translation"]["status"] in DONE:
+            self._retries.pop(tid, None)
+
+    def _start(self, track_id: str, stage: Stage) -> None:
+        if not self._busy(track_id):
+            self._tasks[track_id] = asyncio.create_task(stage(track_id))
+
+    def _busy(self, track_id: str) -> bool:
+        return (task := self._tasks.get(track_id)) is not None and not task.done()
+
+    def _cancel(self, track_id: str) -> None:
+        if task := self._tasks.pop(track_id, None):
+            task.cancel()
+
+    def _queue_translation(self, track_id: str, e: Entry) -> None:
+        e["translation"] = {"status": "pending"}
+        self._start(track_id, self._translate)
+
+    # ------------------------------------------------------------ stages
+
+    async def _lookup(self, track_id: str) -> None:
+        e = self.cache[track_id]
+        start = time.monotonic()
+        steps: list[str] = []
+        e["lyrics"]["steps"] = steps  # the page polls this while the lookup runs
+
+        def note(text: str) -> None:
+            steps.append(f"{time.monotonic() - start:.1f}s  {text}")
+
+        try:
+            if self.settings.mock:
+                await asyncio.sleep(0.4)
+                found = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
+            else:
+                found = await fetch_lyrics(e["track"], note, repo=self.settings.lyrics_repo)
+        except Exception as ex:
+            e["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+            e["translation"] = {"status": "skipped"}
+            return
+        if not found:
+            e["lyrics"] = {"status": "not_found"}
+            e["translation"] = {"status": "skipped"}
+            return
+        await self._use_lyrics(track_id, found)
+
+    async def _recheck_repo(self, track_id: str) -> None:
+        """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
+        self._repo_checked[track_id] = time.time()
+        e = self.cache[track_id]
+        if found := await fetch_repo(e["track"], lambda _: None, repo=self.settings.lyrics_repo):
+            await self._use_lyrics(track_id, found)
+
+    async def _use_lyrics(self, track_id: str, found: dict[str, Any]) -> None:
+        e = self.cache[track_id]
+        e["lyrics"] = {"status": "ready", **found}
+        self.cache.save(track_id)
+        if track_id in self.deferred:
+            e["translation"] = {"status": "deferred"}
+            return
+        await self._translate(track_id)
+
+    async def _translate(self, track_id: str) -> None:
+        e = self.cache[track_id]
+        lyr = e["lyrics"]
+        texts = [l["text"] for l in lyr["lines"]]
+        if lyr.get("instrumental") or not any(t.strip() for t in texts):
+            e["translation"] = {"status": "skipped"}
+            return
+        if self.settings.mock:
+            await asyncio.sleep(1.5)  # pretend we're calling the model
+            e["translation"] = {"status": "ready", **MOCK_TRANSLATION}
+            return
+        if not translate.available(self.settings):
+            e["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}
+            return
+
+        e["translation"] = {"status": "loading"}
+        attempts: list[dict[str, Any]] = []
+        try:
+            result = await translate.translate_lines(
+                texts, e["track"]["name"], e["track"]["artist"], self.settings, attempts
+            )
+            e["translation"] = {"status": "ready", **result}
+        except Exception as ex:
+            e["translation"] = {
+                "status": "error",
+                "error": f"{type(ex).__name__}: {ex}",
+                "debug": {
+                    **translate.describe(self.settings),
+                    "failed_at": time.time() * 1000,
+                    "lines": sum(1 for t in texts if t.strip()),
+                    "attempts": attempts,
+                },
+            }
+        self.cache.save(track_id)
+
+    def _repo_check_due(self, track_id: str, e: Entry) -> bool:
+        """Whether a song still lacking synced lyrics should look for a new lrc-lyrics file."""
+        lyr = e["lyrics"]
+        manual = lyr.get("source") == "manual"
+        unsynced = lyr["status"] == "ready" and not lyr.get("synced") and not manual
+        return (unsynced or lyr["status"] == "not_found") and (
+            time.time() - self._repo_checked.get(track_id, 0) > REPO_RECHECK_S
+        )
+
+
+def _failed_stage(e: Entry) -> str | None:
+    """Which stage hit an error worth retrying. 'not_found' isn't one: asking again won't help."""
+    if e["lyrics"]["status"] == "error":
+        return "lyrics"
+    if e["translation"]["status"] == "error":
+        return "translation"
+    return None
+
+
+def _translation_unusable(e: Entry) -> bool:
+    """A 'ready' translation with nothing in it: a bad model reply that got cached earlier."""
+    t = e.get("translation", {})
+    return (
+        t.get("status") == "ready"
+        and any(l["text"].strip() for l in e["lyrics"]["lines"])
+        and not any((s or "").strip() for s in t.get("translations", []))
+    )
