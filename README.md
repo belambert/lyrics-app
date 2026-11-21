@@ -4,7 +4,7 @@ Shows live, time-synced lyrics for whatever's playing on Spotify, with an Englis
 
 - **Now playing:** the Spotify Web API, so it follows whatever's playing on any of your devices: phone, speaker or desktop app. It needs a one-time login (see below).
 - **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. A song with only plain lyrics, or none, checks lrc-lyrics again when you open it (at most every 10 minutes), so a newly added file shows up without ↻ Refetch.
-- **Translation:** one model call per song, through OpenRouter (an open-weight model by default) or your Claude Code login. Results are cached in `cache/`, so replays are free.
+- **Translation:** one model call per song, through OpenRouter (an open-weight model by default). Results are cached in `cache/`, so replays are free.
 
 ## Setup
 
@@ -14,12 +14,7 @@ cp .env.example .env
 uv sync
 ```
 
-Translations need access to a model, in one of two ways:
-
-- **OpenRouter:** put `OPENROUTER_API_KEY` in `.env`. It defaults to the open-weight `z-ai/glm-5.3`; set `OPENROUTER_MODEL` to any model ID on [OpenRouter](https://openrouter.ai/models).
-- **Your Claude Code login (no API key):** if [Claude Code](https://code.claude.com) is installed and you're logged in (run `claude` once), leave `OPENROUTER_API_KEY` out of `.env`. The app runs `claude -p` behind the scenes, so it counts against your Claude plan's usage.
-
-With the default `TRANSLATE_BACKEND=auto`, the app uses the first of these that's set up, in that order. The terminal prints which one it picked when the app starts.
+Translations go through [OpenRouter](https://openrouter.ai): put `OPENROUTER_API_KEY` in `.env`. It defaults to the open-weight `z-ai/glm-5.3`; set `OPENROUTER_MODEL` to any model ID on [OpenRouter](https://openrouter.ai/models). Without a key, lyrics still work, just untranslated. The terminal says whether translation is on when the app starts.
 
 ### Spotify login
 
@@ -58,7 +53,7 @@ Anyone on your Wi-Fi can open the page too. There's no password, so only do this
 
 ## Hosting on Fly.io
 
-The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. Hosted, it translates with your OpenRouter key, since the Claude Code login only exists on your Mac. The app stops when nobody's watching and starts again on the next visit.
+The repo includes a `Dockerfile` and `fly.toml` for running the app on [Fly.io](https://fly.io), so it works from anywhere without your Mac. The app stops when nobody's watching and starts again on the next visit.
 
 One-time setup:
 
@@ -129,11 +124,8 @@ All code lives in the `src/lyrics_app/` package:
 
 | Variable | Default | |
 |---|---|---|
-| `TRANSLATE_BACKEND` | `auto` | `auto`, `openrouter` or `claude-cli` (your Claude Code login) |
-| `OPENROUTER_API_KEY` | none | Used by the `openrouter` backend. Lyrics work without any translation backend. |
-| `OPENROUTER_MODEL` | `z-ai/glm-5.3` | Model for the `openrouter` backend |
-| `CLAUDE_CLI_MODEL` | `haiku` | Model alias or ID for the `claude-cli` backend |
-| `CLAUDE_BIN` | `claude` | Path to Claude Code, if it isn't on your PATH |
+| `OPENROUTER_API_KEY` | none | Turns on translation. Lyrics work without it. |
+| `OPENROUTER_MODEL` | `z-ai/glm-5.3` | Any model ID on OpenRouter |
 | `TARGET_LANGUAGE` | `English` | Any language works |
 | `SPOTIFY_CLIENT_ID` | none | Required outside mock mode, for the Spotify login (see above) |
 | `HOST` | `127.0.0.1` | Set to `0.0.0.0` to open the page from other devices on your network (see "On your phone") |
