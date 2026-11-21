@@ -84,7 +84,6 @@ App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token. To 
 - **Timing slider**, the − and + buttons, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Click or tap the value to reset it.
 - **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic. The model that made the translation is named under the lyrics and in the language badge's tooltip.
 - **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
-- **✎ Paste lyrics** replaces the lyrics for the current song with text you paste, for songs no database has or when the match is wrong. Plain text works, and so does LRC with `[01:23.45]` timestamps, which gives live highlighting. Pasted lyrics are translated and cached like any others. ↻ Refetch discards them and looks the song up online again.
 - While a song is being looked up, the latest steps appear under **Finding lyrics…** with the time each one started, including any waits while LRCLIB is busy.
 - If a translation fails, **Translation debugging details** appears above the lyrics. It shows the backend and model, plus each attempt's duration, finish reason, problem and raw reply. Auto-scroll pauses while it's open.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.

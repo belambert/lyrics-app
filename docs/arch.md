@@ -53,7 +53,7 @@ flowchart LR
         OR["OpenRouter"]
     end
 
-    UI -- "GET /api/now (500 ms)<br/>GET /api/lyrics/events (SSE until done)<br/>POST refresh / custom / seek" --> SRV
+    UI -- "GET /api/now (500 ms)<br/>GET /api/lyrics/events (SSE until done)<br/>POST refresh / seek" --> SRV
     SRV --> PLY
     SRV --> PIP
     PLY --> SAPI
@@ -92,7 +92,7 @@ with no build step:
 | `timing.js`        | `position()` clock interpolation and `findLine()`; no DOM, so tested |
 | `poll.js`          | `/api/now` polling, track changes, the lyrics event stream           |
 | `render.js`        | `render()`, highlighting, scrolling, `tick()`, the progress bar      |
-| `controls.js`      | Offset, toggles, keyboard shortcuts, refetch, paste, click to seek   |
+| `controls.js`      | Offset, toggles, keyboard shortcuts, refetch, click to seek          |
 | `wake.js`          | Screen wake lock while playing                                       |
 
 `main()` builds a `Settings` from the environment (falling back to `.env`) and
@@ -188,7 +188,7 @@ classDiagram
         synced: bool
         instrumental: bool
         lines: list~Line~
-        source: github | manual
+        source: github
         source_id: int  "LRCLIB id"
         steps: list~str~
     }
@@ -233,7 +233,6 @@ classDiagram
         +playing(info)
         +track(track_id) Track
         +refetch(track_id)
-        +use_custom(track_id, lyrics)
         +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
         -_lookup(track_id)
@@ -428,10 +427,8 @@ stateDiagram-v2
 
 `↻ Refetch` cancels any running job and deletes the entry and its cache file, so
 the page's new stream starts over.
-`✎ Paste lyrics` replaces the entry with `source=manual`, cancels any running job
-and translates the pasted text.
 
-When the page asks for a song whose lyrics are plain (not pasted) or weren't found,
+When the page asks for a song whose lyrics are plain or weren't found,
 `Pipeline.view()` starts `_recheck_repo` in the background, at most once per
 `REPO_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
 lines replace the old ones and the song is translated again. `done` stays false

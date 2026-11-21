@@ -85,14 +85,15 @@ def test_ui_files_are_revalidated(client):
     assert again.status_code == 304
 
 
-def test_pasted_lyrics_replace_the_lookup_until_refetched(client):
+def test_refetch_starts_a_fresh_lookup(client):
     client.get("/api/now")
     params = {"id": "mock:track:1"}
-    assert client.post("/api/lyrics/custom", params=params, json={"text": "uno\ndos"}).json()["ok"]
-    lyrics = client.get("/api/lyrics", params=params).json()["lyrics"]
-    assert lyrics["source"] == "manual" and not lyrics["synced"]
+    deadline = time.time() + 5
+    while client.get("/api/lyrics", params=params).json()["lyrics"]["status"] != "ready":
+        assert time.time() < deadline
+        time.sleep(0.1)
 
-    client.post("/api/lyrics/refresh", params=params)
+    assert client.post("/api/lyrics/refresh", params=params).json()["ok"]
     assert client.get("/api/lyrics", params=params).json()["lyrics"]["status"] == "loading"
 
 

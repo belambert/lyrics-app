@@ -156,28 +156,7 @@ button {
 }
 button:hover { background: rgba(255, 255, 255, 0.12); }
 .actions { margin-left: auto; display: flex; gap: 8px; }
-.actions button, .dialog-buttons button { margin-left: 0; }
-
-/* Paste-lyrics dialog */
-dialog {
-  width: min(560px, calc(100vw - 32px)); padding: 20px; border-radius: 14px;
-  background: #1c1c22; color: var(--fg); border: 1px solid rgba(255,255,255,.15);
-}
-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
-dialog h2 { margin: 0 0 6px; font-size: 18px; }
-dialog p { margin: 0 0 12px; font-size: 13px; color: rgba(255, 255, 255, 0.6); }
-dialog code { font-size: 12px; }
-#paste-text {
-  width: 100%; resize: vertical; padding: 10px 12px; border-radius: 10px;
-  background: rgba(0, 0, 0, 0.35); color: inherit; font: 14px/1.4 inherit;
-  border: 1px solid rgba(255,255,255,.15);
-}
-#paste-text:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-#paste-error { margin-top: 8px; font-size: 13px; color: var(--warn); }
-.dialog-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-button.primary { background: var(--accent); color: #0b0b0e; border-color: transparent; font-weight: 600; }
-button.primary:hover { background: #3be477; }
-button:disabled { opacity: 0.5; cursor: default; }
+.actions button { margin-left: 0; }
 
 @media (max-width: 600px) {
   header, footer { padding-left: 16px; padding-right: 16px; }
