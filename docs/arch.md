@@ -17,7 +17,8 @@ It runs in two places:
 
 - **Locally**, on your own computer.
 - **On Fly.io**, from the `Dockerfile`, with the cache on a persistent volume and
-  HTTP basic auth in front.
+  HTTP basic auth in front. Since browsers resend those credentials on their own,
+  the server refuses cross-site POSTs (by `Sec-Fetch-Site`, else `Origin`).
 
 Either way it reads playback from the Spotify Web API, after a one-time login.
 
@@ -487,10 +488,6 @@ Ordered roughly by value for effort.
    prefetch loop) can both see an expiring token and refresh twice. An
    `asyncio.Lock` around `_access_token`'s refresh avoids this and the brief window
    where one refresh's failure logs the user out.
-3. **Guard the POST endpoints against cross-site requests.** Browsers resend basic
-   auth credentials automatically, so another site could POST to `/api/seek` or
-   `/api/lyrics/custom` on the hosted app. Requiring a custom header (for example
-   `X-Requested-With`) or checking `Origin` on POSTs closes this.
 4. **Bound memory.** The cache's entries and the pipeline's `seen` and `_tasks`
    grow for the life of the process. That's fine on a laptop, but the Fly VM has
    256 MB. Evicting entries for tracks not viewed recently (they're on disk anyway)
