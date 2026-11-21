@@ -346,7 +346,7 @@ def _password_ok(header: str) -> bool:
         return False
     try:
         _, _, given = base64.b64decode(encoded, validate=True).decode().partition(":")
-    except (binascii.Error, UnicodeDecodeError):
+    except binascii.Error, UnicodeDecodeError:
         return False
     return secrets.compare_digest(given.encode(), PASSWORD.encode())  # any username works
 
