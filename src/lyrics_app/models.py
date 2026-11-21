@@ -95,7 +95,7 @@ class TrackLyrics(TypedDict):
     translation: Translation
 
 
-class View(TrackLyrics):
+class TrackLyricsView(TrackLyrics):
     """A TrackLyrics as /api/lyrics returns it."""
 
     done: bool  # nothing left to wait for, so the page can stop polling

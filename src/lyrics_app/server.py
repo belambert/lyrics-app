@@ -29,7 +29,7 @@ from . import config, spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import parse_lrc, parse_plain
-from .models import Lyrics, View
+from .models import Lyrics, TrackLyricsView
 from .pipeline import Pipeline
 from .player import MockPlayer, Player, WebApiPlayer
 
@@ -95,7 +95,7 @@ async def now() -> dict[str, Any]:
 
 
 @app.get("/api/lyrics")
-async def get_lyrics(id: str) -> View:
+async def get_lyrics(id: str) -> TrackLyricsView:
     if (view := pipeline.view(id)) is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
     return view

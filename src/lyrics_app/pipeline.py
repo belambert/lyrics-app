@@ -16,7 +16,7 @@ from . import spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
-from .models import Lyrics, LyricsResult, NowPlaying, Track, TrackLyrics, View
+from .models import Lyrics, LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
@@ -44,7 +44,7 @@ class Pipeline:
 
     # ------------------------------------------------------------ for the routes
 
-    def view(self, track_id: str) -> View | None:
+    def view(self, track_id: str) -> TrackLyricsView | None:
         """What a page showing this track gets: its entry, and whether it's done changing."""
         tl = self.ensure(track_id)
         if tl is None:

@@ -193,7 +193,7 @@ classDiagram
 ```
 
 `/api/now` adds `next_status` and `server_time` to `NowPlaying`; `/api/lyrics`
-returns a `TrackLyrics` plus `done` (the `View` type). A `TrackLyrics` is also
+returns a `TrackLyricsView`: a `TrackLyrics` plus `done`. A `TrackLyrics` is also
 exactly what's written to `cache/<track id>.json`, but only once its lyrics are
 `ready`.
 
