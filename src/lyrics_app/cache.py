@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 
 from .models import TrackLyrics
@@ -24,11 +26,17 @@ class LyricsCache:
         return self._entries[track_id]
 
     def load(self, track_id: str) -> TrackLyrics | None:
-        """Read a saved entry from disk into memory; None if there isn't one."""
+        """Read a saved entry from disk into memory; None if there isn't one or it's corrupt."""
         path = self._path(track_id)
         if not path.exists():
             return None
-        self._entries[track_id] = tl = json.loads(path.read_text())
+        try:
+            tl = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError, UnicodeDecodeError:
+            # e.g. a partial write from before saves were atomic; drop it so the track is looked up again
+            path.unlink(missing_ok=True)
+            return None
+        self._entries[track_id] = tl
         return tl
 
     def put(self, track_id: str, tl: TrackLyrics) -> None:
@@ -39,7 +47,7 @@ class LyricsCache:
         tl = self._entries[track_id]
         # "not found" and errors aren't saved, so they get retried next launch
         if tl["lyrics"]["status"] == "ready":
-            self._path(track_id).write_text(json.dumps(tl, ensure_ascii=False, indent=1))
+            _write_atomic(self._path(track_id), json.dumps(tl, ensure_ascii=False, indent=1))
 
     def forget(self, track_id: str) -> None:
         self._entries.pop(track_id, None)
@@ -47,3 +55,15 @@ class LyricsCache:
 
     def _path(self, track_id: str) -> Path:
         return self.dir / (re.sub(r"[^A-Za-z0-9_.-]", "_", track_id) + ".json")
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write via a temp file in the same folder, so a crash never leaves a partial file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise

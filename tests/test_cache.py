@@ -29,3 +29,28 @@ def test_forget_clears_memory_and_disk(tmp_path):
     c.save("t")
     c.forget("t")
     assert c.get("t") is None and c.load("t") is None
+
+
+def test_corrupt_file_is_a_miss(tmp_path):
+    c = LyricsCache(tmp_path)
+    c.put("t", entry("ready"))
+    c.save("t")
+    path = next(tmp_path.iterdir())
+    path.write_text(path.read_text()[:10])  # truncated, as by a crash mid-write
+
+    assert LyricsCache(tmp_path).load("t") is None
+    assert not path.exists()
+
+
+def test_undecodable_file_is_a_miss(tmp_path):
+    (tmp_path / "t.json").write_bytes(b"\xff\xfe")
+    assert LyricsCache(tmp_path).load("t") is None
+
+
+def test_save_leaves_only_the_json_file(tmp_path):
+    c = LyricsCache(tmp_path)
+    c.put("t", entry("ready"))
+    c.save("t")
+    c.save("t")  # overwriting works too
+    assert [p.name for p in tmp_path.iterdir()] == ["t.json"]
+    assert LyricsCache(tmp_path).load("t") == entry("ready")
