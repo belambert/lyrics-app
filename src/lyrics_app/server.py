@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -27,7 +28,7 @@ from pydantic import BaseModel
 
 from . import config, spotify_api, translate
 from .cache import LyricsCache
-from .config import Settings
+from .config import USER_AGENT, Settings
 from .lyrics import parse_lrc, parse_plain
 from .models import Lyrics, TrackLyricsView
 from .pipeline import Pipeline
@@ -35,20 +36,26 @@ from .player import MockPlayer, Player, WebApiPlayer
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-# set by configure() before the app serves anything
+# set by configure() before the app starts
 settings: Settings
 player: Player
-pipeline: Pipeline
+pipeline: Pipeline  # set by lifespan() as the app starts
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = None
-    if not settings.mock and spotify_api.enabled():
-        task = asyncio.create_task(pipeline.prefetch_loop())
-    yield
-    if task:
-        task.cancel()
+    """Open the shared HTTP client and start the pipeline; close both on shutdown."""
+    global pipeline
+    # one client for every service: it keeps a connection pool per host
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=10) as client:
+        spotify_api.use_http_client(client)
+        pipeline = Pipeline(LyricsCache(settings.cache_dir), settings, client)
+        task = None
+        if not settings.mock and spotify_api.enabled():
+            task = asyncio.create_task(pipeline.prefetch_loop())
+        yield
+        if task:
+            task.cancel()
 
 
 app = FastAPI(title="Lyrics", lifespan=lifespan)
@@ -202,12 +209,11 @@ def main() -> None:
 
 def configure(s: Settings) -> None:
     """Apply settings; must run before the app serves requests."""
-    global settings, player, pipeline
+    global settings, player
     settings = s
     s.cache_dir.mkdir(parents=True, exist_ok=True)
     spotify_api.configure(s.spotify_client_id, s.cache_dir)
     player = MockPlayer() if s.mock else WebApiPlayer()
-    pipeline = Pipeline(LyricsCache(s.cache_dir), s)
 
 
 def _lan_ip() -> str:

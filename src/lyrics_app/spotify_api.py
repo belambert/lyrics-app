@@ -26,6 +26,7 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 API_URL = "https://api.spotify.com/v1/me/player"
 
 _client_id = ""
+_http_client: httpx.AsyncClient  # set by use_http_client() once the app starts
 _verifiers: dict[str, str] = {}  # state -> PKCE code verifier, for logins in flight
 _token: dict[str, Any] | None = None
 _token_path: Path | None = None
@@ -38,6 +39,12 @@ def configure(client_id: str, cache_dir: Path) -> None:
     _token_path = cache_dir / "spotify_token.json"
     if _token_path.exists():
         _token = json.loads(_token_path.read_text())
+
+
+def use_http_client(client: httpx.AsyncClient) -> None:
+    """Send requests through the app's shared HTTP client."""
+    global _http_client
+    _http_client = client
 
 
 def enabled() -> bool:
@@ -84,8 +91,7 @@ def _store(data: dict[str, Any]) -> None:
 
 
 async def _token_request(form: dict[str, str]) -> None:
-    async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.post(TOKEN_URL, data={"client_id": _client_id, **form})
+    r = await _http_client.post(TOKEN_URL, data={"client_id": _client_id, **form}, timeout=15)
     r.raise_for_status()
     _store(r.json())
 
@@ -197,10 +203,9 @@ async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
     token = await _access_token()
     if not token:
         return None
-    async with httpx.AsyncClient(timeout=10) as client:
-        r = await client.request(
-            method, API_URL + path, params=params, headers={"Authorization": f"Bearer {token}"}
-        )
+    r = await _http_client.request(
+        method, API_URL + path, params=params, headers={"Authorization": f"Bearer {token}"}
+    )
     if r.status_code == 429:
         raise RateLimited(float(r.headers.get("Retry-After", 5)))
     return r

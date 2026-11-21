@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+USER_AGENT = "lyrics-app/0.1 (personal project)"  # sent with every request; LRCLIB asks for one
 PROJECT_DIR = Path(__file__).resolve().parents[2]  # repo root (holds .env and cache/)
 
 

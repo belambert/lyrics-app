@@ -17,6 +17,7 @@ import httpx
 from .config import Settings
 from .models import TranslationResult
 
+OPENROUTER_TIMEOUT_S = 180  # a long song with reasoning can take minutes
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_DEBUG_CHARS = 4000  # of each raw model reply kept for the debugging panel
 
@@ -51,22 +52,24 @@ def unavailable_reason() -> str:
 # ------------------------------------------------------------ model call
 
 
-async def _call_openrouter(prompt: str, s: Settings) -> tuple[str, str, str | None]:
-    async with httpx.AsyncClient(timeout=180) as client:
-        r = await client.post(
-            OPENROUTER_URL,
-            headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
-            json={
-                "model": s.openrouter_model,
-                "max_tokens": 8000,
-                # reasoning counts against max_tokens and can use it all, leaving no reply
-                "reasoning": {"effort": "low"},
-                "messages": [
-                    {"role": "system", "content": SYSTEM},
-                    {"role": "user", "content": prompt},
-                ],
-            },
-        )
+async def _call_openrouter(
+    prompt: str, s: Settings, client: httpx.AsyncClient
+) -> tuple[str, str, str | None]:
+    r = await client.post(
+        OPENROUTER_URL,
+        headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
+        json={
+            "model": s.openrouter_model,
+            "max_tokens": 8000,
+            # reasoning counts against max_tokens and can use it all, leaving no reply
+            "reasoning": {"effort": "low"},
+            "messages": [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+        },
+        timeout=OPENROUTER_TIMEOUT_S,
+    )
     data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     if r.is_error or "error" in data:
         detail = (data.get("error") or {}).get("message") or r.text
@@ -113,6 +116,7 @@ async def translate_lines(
     title: str,
     artist: str,
     s: Settings,
+    client: httpx.AsyncClient,
     attempts: list[dict[str, Any]] | None = None,
 ) -> TranslationResult:
     """Returns arrays aligned to `lines` (which may include blanks).
@@ -136,7 +140,7 @@ async def translate_lines(
         attempts.append(attempt)
         start = time.monotonic()
         try:
-            text, model, attempt["finish_reason"] = await _call_openrouter(prompt, s)
+            text, model, attempt["finish_reason"] = await _call_openrouter(prompt, s, client)
         finally:  # a timeout's duration is the clue, so record it on failure too
             attempt["seconds"] = round(time.monotonic() - start, 1)
         attempt["response"] = text[:MAX_DEBUG_CHARS]

@@ -12,6 +12,8 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+import httpx
+
 from . import spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
@@ -30,9 +32,10 @@ Stage = Callable[[str], Coroutine[Any, Any, None]]
 
 
 class Pipeline:
-    def __init__(self, cache: LyricsCache, settings: Settings) -> None:
+    def __init__(self, cache: LyricsCache, settings: Settings, client: httpx.AsyncClient) -> None:
         self.cache = cache
         self.settings = settings
+        self.client = client
         self.seen: dict[str, Track] = {}  # track metadata from playback and the queue
         self.deferred: set[str] = set()  # prefetched while shuffling: translate once it plays
         self.current_id: str | None = None  # track last seen playing, to notice a new one
@@ -214,7 +217,9 @@ class Pipeline:
                 await asyncio.sleep(0.4)
                 result = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
             else:
-                result = await fetch_lyrics(tl["track"], note, repo=self.settings.lyrics_repo)
+                result = await fetch_lyrics(
+                    tl["track"], note, repo=self.settings.lyrics_repo, client=self.client
+                )
         except Exception as ex:
             tl["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
             tl["translation"] = {"status": "skipped"}
@@ -229,7 +234,8 @@ class Pipeline:
         """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
         self._repo_checked[track_id] = time.time()
         tl = self.cache[track_id]
-        if result := await fetch_repo(tl["track"], lambda _: None, repo=self.settings.lyrics_repo):
+        repo = self.settings.lyrics_repo
+        if result := await fetch_repo(tl["track"], lambda _: None, repo=repo, client=self.client):
             await self._use_lyrics(track_id, result)
 
     async def _use_lyrics(self, track_id: str, result: LyricsResult) -> None:
@@ -260,7 +266,12 @@ class Pipeline:
         attempts: list[dict[str, Any]] = []
         try:
             result = await translate.translate_lines(
-                texts, tl["track"]["name"], tl["track"]["artist"], self.settings, attempts
+                texts,
+                tl["track"]["name"],
+                tl["track"]["artist"],
+                self.settings,
+                self.client,
+                attempts,
             )
             tl["translation"] = {"status": "ready", **result}
         except Exception as ex:

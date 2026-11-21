@@ -10,13 +10,8 @@ from lyrics_app.config import Settings
 KEYED = Settings(openrouter_api_key="test")
 
 
-def fake_openrouter(monkeypatch, handler):
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        translate.httpx,
-        "AsyncClient",
-        lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
-    )
+def fake_openrouter(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
 def upper_casing(req: httpx.Request) -> httpx.Response:
@@ -32,64 +27,67 @@ def upper_casing(req: httpx.Request) -> httpx.Response:
 def test_no_key_means_no_backend():
     assert translate.backend(Settings()) is None
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", Settings()))
+        client = fake_openrouter(lambda req: httpx.Response(500))  # never reached
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", Settings(), client))
 
 
-def test_openrouter_translation_keeps_blank_lines(monkeypatch):
-    fake_openrouter(monkeypatch, upper_casing)
-    out = asyncio.run(translate.translate_lines(["hola", "", "adiós"], "Song", "Artist", KEYED))
+def test_openrouter_translation_keeps_blank_lines():
+    client = fake_openrouter(upper_casing)
+    out = asyncio.run(
+        translate.translate_lines(["hola", "", "adiós"], "Song", "Artist", KEYED, client)
+    )
     assert out["translations"] == ["HOLA", "", "ADIÓS"]
     assert out["model"] == KEYED.openrouter_model
 
 
-def test_openrouter_limits_reasoning(monkeypatch):
+def test_openrouter_limits_reasoning():
     sent = {}
 
     def handler(req: httpx.Request) -> httpx.Response:
         sent.update(json.loads(req.content))
         return upper_casing(req)
 
-    fake_openrouter(monkeypatch, handler)
-    asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED))
+    client = fake_openrouter(handler)
+    asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client))
     assert sent["reasoning"] == {"effort": "low"}
 
 
-def test_unusable_replies_are_recorded(monkeypatch):
+def test_unusable_replies_are_recorded():
     msg = {"message": {"content": "sorry, no"}, "finish_reason": "length"}
-    fake_openrouter(monkeypatch, lambda req: httpx.Response(200, json={"choices": [msg]}))
+    client = fake_openrouter(lambda req: httpx.Response(200, json={"choices": [msg]}))
     attempts: list[dict] = []
     with pytest.raises(ValueError, match="usable translation"):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, attempts))
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client, attempts))
     assert len(attempts) == 2
     assert attempts[0]["problem"] == "Bad JSON: No JSON in model response"
     assert attempts[0]["response"] == "sorry, no"
     assert attempts[0]["finish_reason"] == "length"
 
 
-def test_wrong_line_count_is_recorded(monkeypatch):
+def test_wrong_line_count_is_recorded():
     msg = {"message": {"content": '{"translations": ["a", "b"]}'}}
-    fake_openrouter(monkeypatch, lambda req: httpx.Response(200, json={"choices": [msg]}))
+    client = fake_openrouter(lambda req: httpx.Response(200, json={"choices": [msg]}))
     attempts: list[dict] = []
     with pytest.raises(ValueError):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, attempts))
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client, attempts))
     assert attempts[1]["problem"] == "Got 2 translations for 1 lines"
 
 
-def test_failed_calls_are_recorded(monkeypatch):
-    fake_openrouter(
-        monkeypatch, lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
+def test_failed_calls_are_recorded():
+    client = fake_openrouter(
+        lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
     )
     attempts: list[dict] = []
     with pytest.raises(RuntimeError, match="No credits"):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, attempts))
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client, attempts))
     assert len(attempts) == 1
     assert attempts[0]["problem"] == "The model call failed"
     assert attempts[0]["seconds"] >= 0
 
 
-def test_openrouter_errors_are_reported(monkeypatch):
-    fake_openrouter(
-        monkeypatch, lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
+def test_openrouter_errors_are_reported():
+    client = fake_openrouter(
+        lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
     )
     with pytest.raises(RuntimeError, match="No credits"):
-        asyncio.run(translate._call_openrouter("hi", KEYED))
+        asyncio.run(translate._call_openrouter("hi", KEYED, client))

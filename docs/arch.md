@@ -83,10 +83,18 @@ flowchart LR
 | `static/app.js`  | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
 
 `main()` builds a `Settings` from the environment (falling back to `.env`) and
-hands it to `server.configure()`, which sets up the cache folder, the Spotify login,
-the player and the pipeline. Other modules never read the environment: `translate.py` takes the
+hands it to `server.configure()`, which sets up the cache folder, the Spotify login
+and the player. Other modules never read the environment: `translate.py` takes the
 `Settings`, `lyrics.py` takes the repo name, and `spotify_api.configure()` takes the
 client ID.
+
+As the app starts, `lifespan()` opens one `httpx.AsyncClient` for every outside
+service and builds the pipeline with it; the client is closed on shutdown. httpx
+keeps a connection pool per host, so the 2 s Spotify polls, LRCLIB, GitHub and
+OpenRouter each reuse their connections. Each request sets its own timeout, from
+10 s for Spotify to 180 s for a translation. `lyrics.py` and `translate.py` take it
+as a `client` argument, and `spotify_api.use_http_client()` gives it to the Spotify
+calls.
 
 ## Classes and Data
 
@@ -199,7 +207,7 @@ exactly what's written to `cache/<track id>.json`, but only once its lyrics are
 
 ### Server State
 
-`server.configure()` builds one `Pipeline` with its `LyricsCache`, and the routes
+`lifespan()` builds one `Pipeline` with its `LyricsCache`, and the routes
 talk only to it and the player. The pipeline decides when each stage runs; the
 work itself stays in `lyrics.py` and `translate.py`, and only the cache touches
 disk.
@@ -461,8 +469,8 @@ flowchart LR
 temporary cache folder, so a local `.env` never affects tests; a test changes a
 setting by swapping in a modified copy. Pipeline tests build a fresh `Pipeline`
 and cache folder each; server tests use FastAPI's `TestClient` against the mock
-player; lyrics tests swap `httpx.AsyncClient` for one
-with an `httpx.MockTransport`. The front end has no tests.
+player; lyrics and translation tests pass in an `httpx.AsyncClient` with an
+`httpx.MockTransport`, so they never reach the network. The front end has no tests.
 
 ## Suggested Improvements
 
@@ -487,13 +495,6 @@ Ordered roughly by value for effort.
    grow for the life of the process. That's fine on a laptop, but the Fly VM has
    256 MB. Evicting entries for tracks not viewed recently (they're on disk anyway)
    keeps it flat.
-
-### Structure
-
-10. **Share HTTP clients.** Each Spotify, LRCLIB, GitHub and OpenRouter call opens
-    a new `httpx.AsyncClient`, so every 2 s Web API poll pays for a fresh TLS
-    connection. One client per service, created in `lifespan` and closed on
-    shutdown, reuses connections.
 
 ### Front End
 
