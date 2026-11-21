@@ -6,6 +6,8 @@ import json
 import os
 import re
 import tempfile
+from collections import OrderedDict
+from collections.abc import Callable, KeysView
 from pathlib import Path
 
 from .models import TrackLyrics
@@ -16,11 +18,13 @@ class LyricsCache:
 
     def __init__(self, dir: Path) -> None:
         self.dir = dir
-        self._entries: dict[str, TrackLyrics] = {}
+        self._entries: OrderedDict[str, TrackLyrics] = OrderedDict()  # least recently used first
 
     def get(self, track_id: str) -> TrackLyrics | None:
-        """The entry in memory, if any."""
-        return self._entries.get(track_id)
+        """The entry in memory, if any; marks it recently used."""
+        if (tl := self._entries.get(track_id)) is not None:
+            self._entries.move_to_end(track_id)
+        return tl
 
     def __getitem__(self, track_id: str) -> TrackLyrics:
         return self._entries[track_id]
@@ -41,6 +45,17 @@ class LyricsCache:
 
     def put(self, track_id: str, tl: TrackLyrics) -> None:
         self._entries[track_id] = tl
+        self._entries.move_to_end(track_id)
+
+    def ids(self) -> KeysView[str]:
+        return self._entries.keys()
+
+    def trim(self, size: int, keep: Callable[[str], bool]) -> None:
+        """Drop the least recently used entries beyond size, except those keep() holds on to."""
+        # saved entries reload from disk; unsaved ones are looked up again
+        extra = len(self._entries) - size
+        for tid in [t for t in self._entries if not keep(t)][: max(extra, 0)]:
+            del self._entries[tid]
 
     def save(self, track_id: str) -> None:
         """Write the entry to disk, once its lyrics are ready."""

@@ -152,3 +152,51 @@ def test_new_song_retries_a_failed_stage(make):
     asyncio.run(go())
     assert pipe.cache[tid]["lyrics"]["status"] == "ready"
     assert pipe.current_id == tid
+
+
+def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
+    monkeypatch.setattr(pl, "MAX_TRACKS", 2)
+    pipe = make()
+    ids = [f"mock:track:{i}" for i in range(3)]
+
+    async def play_all():
+        for tid in ids:
+            pipe.playing({"track": {"id": tid, "name": "Song", "artist": "A"}, "is_ad": False})
+            pipe._retries[tid] = [time.time(), 1]
+            pipe.ensure(tid)
+            await pipe._tasks[tid]
+            await asyncio.sleep(0)  # let the done callback run
+        assert not pipe._tasks  # finished jobs are dropped
+
+    asyncio.run(play_all())
+    first = ids[0]
+    assert pipe.cache.get(first) is None and first not in pipe.seen
+    assert set(pipe._retries) == set(ids[1:])
+
+    async def view_again():
+        e = pipe.view(first)
+        await pipe._tasks[first]  # the translation, which mock mode doesn't save
+        return e
+
+    e = asyncio.run(view_again())
+    assert e["lyrics"]["status"] == "ready" and e["lyrics"]["lines"]
+    assert pipe.cache[first]["translation"]["status"] == "ready"
+
+
+def test_tracks_with_a_running_job_are_not_evicted(make, monkeypatch):
+    async def slow(track, note, repo, client):
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(pl, "MAX_TRACKS", 1)
+    monkeypatch.setattr(pl, "fetch_lyrics", slow)
+    pipe = make(mock=False)
+
+    async def go():
+        for tid in ("a", "b"):
+            pipe.seen[tid] = {"id": tid, "name": "Song", "artist": "A"}
+            pipe.ensure(tid)
+        assert set(pipe.cache.ids()) == {"a", "b"}
+        for tid in ("a", "b"):
+            pipe._cancel(tid)
+
+    asyncio.run(go())

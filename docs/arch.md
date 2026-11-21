@@ -251,6 +251,7 @@ classDiagram
         +put(track_id, entry)
         +save(track_id)
         +forget(track_id)
+        +trim(size, keep)
     }
     class lyrics {
         <<module>>
@@ -268,17 +269,24 @@ classDiagram
 
 The pipeline's state:
 
-| Name            | Type                      | Holds                                                      |
-|-----------------|---------------------------|------------------------------------------------------------|
-| `cache`         | `LyricsCache`             | Every track looked up this run, mirroring the JSON cache   |
-| `seen`          | `dict[str, Track]`        | Track metadata from `/api/now` and the queue, for lookups  |
-| `_tasks`        | `dict[str, asyncio.Task]` | The running stage per track, at most one                   |
-| `deferred`      | `set[str]`                | Tracks prefetched while shuffling, not yet translated      |
-| `_retries`      | `dict[str, list[float]]`  | Last retry time and count for failed prefetches            |
-| `_repo_checked` | `dict[str, float]`        | When each song last looked for a new lrc-lyrics file       |
-| `current_id`    | `str \| None`             | The track last seen playing                                |
-| `upcoming_id`   | `str \| None`             | The next queued track                                      |
-| `last_viewed`   | `float`                   | When a page last polled; prefetch pauses after 60 s idle   |
+| Name            | Type                         | Holds                                                         |
+|-----------------|------------------------------|---------------------------------------------------------------|
+| `cache`         | `LyricsCache`                | Recently used tracks' entries, mirroring the JSON cache       |
+| `seen`          | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now` and the queue           |
+| `_tasks`        | `dict[str, asyncio.Task]`    | The running stage per track, at most one; dropped when done   |
+| `deferred`      | `set[str]`                   | Tracks prefetched while shuffling, not yet translated         |
+| `_retries`      | `dict[str, list[float]]`     | Last retry time and count for failed prefetches               |
+| `_repo_checked` | `dict[str, float]`           | When each song last looked for a new lrc-lyrics file          |
+| `current_id`    | `str \| None`                | The track last seen playing                                   |
+| `upcoming_id`   | `str \| None`                | The next queued track                                         |
+| `last_viewed`   | `float`                      | When a page last polled; prefetch pauses after 60 s idle      |
+
+Memory stays bounded for the 256 MB Fly VM: the cache and `seen` each keep the
+`MAX_TRACKS` (300) most recently used tracks, and `deferred`, `_retries` and
+`_repo_checked` keep only tracks still in one of them. An evicted entry whose lyrics
+are ready reloads from disk on its next view; an unsaved one (`not_found`, `error`)
+is looked up again. Entries with a running job are never evicted, since the job
+writes into them.
 
 Because this state lives in memory, the hosted app must run on exactly one machine
 (`fly deploy --ha=false`).
@@ -493,13 +501,6 @@ where `node` isn't installed.
 ## Suggested Improvements
 
 Ordered roughly by value for effort.
-
-### Correctness and Robustness
-
-4. **Bound memory.** The cache's entries and the pipeline's `seen` and `_tasks`
-   grow for the life of the process. That's fine on a laptop, but the Fly VM has
-   256 MB. Evicting entries for tracks not viewed recently (they're on disk anyway)
-   keeps it flat.
 
 ### Front End
 
