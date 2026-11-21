@@ -9,7 +9,7 @@ GitHub renders inline.
 
 The app is a single Python process (FastAPI on uvicorn) that serves a static,
 build-free web page. The page polls the server for what Spotify is playing,
-interpolates the playback position with its own clock, and highlights the current
+gets each song's lyrics status pushed as server-sent events, interpolates the playback position with its own clock, and highlights the current
 lyric line. The server finds lyrics, translates them with one model call per song,
 and caches the result as a JSON file per track.
 
@@ -53,7 +53,7 @@ flowchart LR
         OR["OpenRouter"]
     end
 
-    UI -- "GET /api/now (500 ms)<br/>GET /api/lyrics (1 s until done)<br/>POST refresh / custom / seek" --> SRV
+    UI -- "GET /api/now (500 ms)<br/>GET /api/lyrics/events (SSE until done)<br/>POST refresh / custom / seek" --> SRV
     SRV --> PLY
     SRV --> PIP
     PLY --> SAPI
@@ -91,7 +91,7 @@ with no build step:
 | `app.js`           | Entry point: wires up the controls and starts polling                |
 | `state.js`         | The shared state object `S`, constants and `localStorage` helpers    |
 | `timing.js`        | `position()` clock interpolation and `findLine()`; no DOM, so tested |
-| `poll.js`          | `/api/now` polling, track changes, `loadLyrics()`                    |
+| `poll.js`          | `/api/now` polling, track changes, the lyrics event stream           |
 | `render.js`        | `render()`, highlighting, scrolling, `tick()`, the progress bar      |
 | `controls.js`      | Offset, toggles, keyboard shortcuts, refetch, paste, click to seek   |
 | `wake.js`          | Screen wake lock while playing                                       |
@@ -215,10 +215,11 @@ classDiagram
 ```
 
 `/api/now` adds `next_status` and `server_time` to `NowPlaying`; `/api/lyrics`
-returns a `TrackLyricsView`: a `TrackLyrics` plus `done`. A `TrackLyrics` is also
-exactly what's written to `cache/<track id>.json`, but only once its lyrics are
-`ready`. Files are written to a temporary file and renamed into place, and one
-that can't be parsed counts as a cache miss and is deleted.
+returns a `TrackLyricsView`, as does each `/api/lyrics/events` event: a
+`TrackLyrics` plus `done`. A `TrackLyrics` is also exactly what's written to
+`cache/<track id>.json`, but only once its lyrics are `ready`. Files are written to
+a temporary file and renamed into place, and one that can't be parsed counts as a
+cache miss and is deleted.
 
 ### Server State
 
@@ -332,10 +333,19 @@ sequenceDiagram
 
 ### Lyrics Lookup and Translation
 
-The first `/api/lyrics` request for a track reaches `Pipeline.view()`, which
-creates its `TrackLyrics` and starts the lookup stage (`_lookup`) as a background
-job. The page polls every second until `done`, showing the lookup steps as they
-arrive.
+When a track starts, the page opens an `EventSource` on `/api/lyrics/events`. The
+request reaches `Pipeline.view()`, which creates the track's `TrackLyrics` and
+starts the lookup stage (`_lookup`) as a background job. The stream sends the entry
+at once, then checks it in memory every 250 ms and sends it again whenever it
+changes, so the lookup steps and each status show up as they happen. Once `done`,
+the page closes the stream and the server ends it.
+
+A stream also ends after 10 minutes, when the client goes away, or when the server
+shuts down (so shutdown doesn't wait on it). If the stream fails or ends early, the
+page fetches `/api/lyrics` once a second later and then opens a new stream, so it
+keeps updating about once a second even where streams never work. With `PASSWORD`
+set, the browser sends its cached basic auth credentials on the stream like on any
+same-origin request.
 
 ```mermaid
 sequenceDiagram
@@ -346,7 +356,7 @@ sequenceDiagram
     participant L as lyrics.py
     participant T as translate.py
 
-    B->>S: GET /api/lyrics?id=…
+    B->>S: GET /api/lyrics/events?id=…
     S->>C: cached?
     alt cached
         C-->>S: TrackLyrics
@@ -357,7 +367,7 @@ sequenceDiagram
         S->>S: TrackLyrics(lyrics=loading, translation=pending)
         S->>L: start _lookup job: fetch_lyrics(track, note)
     end
-    S-->>B: TrackLyrics, done=false
+    S-->>B: event: TrackLyrics, done=false
 
     Note over L: lrc-lyrics on GitHub, then LRCLIB
     L-->>S: Lyrics or None
@@ -370,11 +380,14 @@ sequenceDiagram
         S->>C: save
     end
 
-    loop every 1 s until done
-        B->>S: GET /api/lyrics?id=…
-        S-->>B: TrackLyrics (+ steps while loading)
+    loop every 250 ms until done, in memory
+        S->>S: view() changed?
+        opt changed
+            S-->>B: event: TrackLyrics (+ steps while loading)
+            B->>B: render.render()
+        end
     end
-    B->>B: render.render()
+    B->>B: close the stream
 ```
 
 The lookup chain in `lyrics.fetch_lyrics`:
@@ -430,7 +443,7 @@ stateDiagram-v2
 ```
 
 `↻ Refetch` cancels any running job and deletes the entry and its cache file, so
-the next poll starts over.
+the page's new stream starts over.
 `✎ Paste lyrics` replaces the entry with `source=manual`, cancels any running job
 and translates the pasted text.
 
@@ -438,7 +451,7 @@ When the page asks for a song whose lyrics are plain (not pasted) or weren't fou
 `Pipeline.view()` starts `_recheck_repo` in the background, at most once per
 `REPO_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
 lines replace the old ones and the song is translated again. `done` stays false
-while any job for the song runs, so the page keeps polling and picks up the change.
+while any job for the song runs, so the page's stream stays open and picks up the change.
 
 ### Prefetch Loop
 
@@ -497,15 +510,3 @@ player; lyrics and translation tests pass in an `httpx.AsyncClient` with an
 modules have `node:test` tests in `tests/js/`, which `tests/test_frontend.py` runs
 under pytest with the `node` already on GitHub's runners (no packages); it's skipped
 where `node` isn't installed.
-
-## Suggested Improvements
-
-Ordered roughly by value for effort.
-
-### Front End
-
-11. **Push instead of poll.** The page makes two requests a second for position and
-    one a second per pending lookup. A server-sent events stream for status
-    changes would cut requests and show results sooner; keeping the 500 ms
-    position poll as-is is fine, since the Web API player only refreshes every 2 s
-    anyway.

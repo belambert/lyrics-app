@@ -1,7 +1,7 @@
 """Moves each track through its two stages, lyrics lookup and then translation.
 
 The stages run as background jobs, at most one per track, and write their results
-to a LyricsCache; pages poll for the status. A prefetch loop runs the stages for
+to a LyricsCache; pages watch the status. A prefetch loop runs the stages for
 the next queued track before it starts.
 """
 
@@ -234,7 +234,7 @@ class Pipeline:
         tl = self.cache[track_id]
         start = time.monotonic()
         steps: list[str] = []
-        tl["lyrics"]["steps"] = steps  # the page polls this while the lookup runs
+        tl["lyrics"]["steps"] = steps  # the page shows these while the lookup runs
 
         def note(text: str) -> None:
             steps.append(f"{time.monotonic() - start:.1f}s  {text}")
