@@ -74,3 +74,8 @@ def test_pasted_lyrics_replace_the_lookup_until_refetched(client):
 
     client.post("/api/lyrics/refresh", params=params)
     assert client.get("/api/lyrics", params=params).json()["lyrics"]["status"] == "loading"
+
+
+def test_services_share_one_http_client(client):
+    assert server.pipeline.http is spotify_api._http
+    assert server.pipeline.http.headers["User-Agent"].startswith("lyrics-app/")

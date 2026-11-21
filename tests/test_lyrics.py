@@ -9,6 +9,10 @@ from lyrics_app.lyrics import parse_lrc, parse_plain
 REPO = "belambert/lrc-lyrics"
 
 
+def mock_http(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
 def test_lookup_reports_each_step(monkeypatch):
     responses = {"get": [httpx.Response(503), httpx.Response(404)]}
 
@@ -20,15 +24,12 @@ def test_lookup_reports_each_step(monkeypatch):
     async def no_sleep(_: float) -> None:
         pass
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        lyrics.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
-    )
+    http = mock_http(handler)
     monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
     track = {"name": "Song", "artist": "Artist", "album": "Album", "duration_ms": 180000}
     steps: list[str] = []
 
-    assert asyncio.run(lyrics.fetch_lyrics(track, steps.append, repo=REPO)) is None
+    assert asyncio.run(lyrics.fetch_lyrics(track, steps.append, repo=REPO, http=http)) is None
     assert steps == [
         "Looking for an exact match on LRCLIB",
         "LRCLIB is busy (HTTP 503), retrying in 2s",
@@ -47,8 +48,8 @@ TRACK = {
 LRCLIB_HIT = {"id": 7, "syncedLyrics": "[00:01.00] from lrclib", "duration": 180}
 
 
-def _mock_http(monkeypatch, github) -> list[str]:
-    """Routes GitHub requests to `github` and LRCLIB /get to a hit; returns the hosts hit."""
+def _mock_http(github) -> tuple[httpx.AsyncClient, list[str]]:
+    """Routes GitHub requests to `github` and LRCLIB /get to a hit; also returns the hosts hit."""
     hosts: list[str] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -58,19 +59,15 @@ def _mock_http(monkeypatch, github) -> list[str]:
             return github(req)
         return httpx.Response(200, json=LRCLIB_HIT)
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        lyrics.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
-    )
-    return hosts
+    return mock_http(handler), hosts
 
 
-def test_repo_hit_skips_lrclib(monkeypatch):
+def test_repo_hit_skips_lrclib():
     lrc = "[id:abc123]\n[ti:Song]\n[00:02.00] from github"
-    hosts = _mock_http(monkeypatch, lambda _: httpx.Response(200, text=lrc))
+    http, hosts = _mock_http(lambda _: httpx.Response(200, text=lrc))
     steps: list[str] = []
 
-    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO))
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO, http=http))
     assert result == {
         "synced": True,
         "instrumental": False,
@@ -81,30 +78,30 @@ def test_repo_hit_skips_lrclib(monkeypatch):
     assert steps == ["Checking belambert/lrc-lyrics on GitHub"]
 
 
-def test_repo_miss_falls_back_to_lrclib(monkeypatch):
-    hosts = _mock_http(monkeypatch, lambda _: httpx.Response(404))
+def test_repo_miss_falls_back_to_lrclib():
+    http, hosts = _mock_http(lambda _: httpx.Response(404))
 
-    result = asyncio.run(lyrics.fetch_lyrics(TRACK, repo=REPO))
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, repo=REPO, http=http))
     assert result and result["lines"] == [{"t": 1000, "text": "from lrclib"}]
     assert hosts == ["raw.githubusercontent.com", "lrclib.net"]
 
 
-def test_repo_error_falls_back_to_lrclib(monkeypatch):
+def test_repo_error_falls_back_to_lrclib():
     def fail(req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down", request=req)
 
-    _mock_http(monkeypatch, fail)
+    http, _ = _mock_http(fail)
     steps: list[str] = []
 
-    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO))
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO, http=http))
     assert result and result["source_id"] == 7
     assert steps[1] == "GitHub unreachable (ConnectError), skipping"
 
 
-def test_repo_skipped_for_non_spotify_ids(monkeypatch):
-    hosts = _mock_http(monkeypatch, lambda _: httpx.Response(500))
+def test_repo_skipped_for_non_spotify_ids():
+    http, hosts = _mock_http(lambda _: httpx.Response(500))
 
-    asyncio.run(lyrics.fetch_lyrics({**TRACK, "id": "mock:track:1"}, repo=REPO))
+    asyncio.run(lyrics.fetch_lyrics({**TRACK, "id": "mock:track:1"}, repo=REPO, http=http))
     assert hosts == ["lrclib.net"]
 
 
@@ -137,11 +134,8 @@ def test_lrclib_outage_raises(monkeypatch):
     async def no_sleep(_: float) -> None:
         pass
 
-    real = httpx.AsyncClient
-    monkeypatch.setattr(
-        lyrics.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
-    )
+    http = mock_http(handler)
     monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
     track = {"name": "Song", "artist": "Artist", "album": "Album", "duration_ms": 180000}
     with pytest.raises(RuntimeError, match="LRCLIB unavailable"):
-        asyncio.run(lyrics.fetch_lyrics(track, repo=REPO))
+        asyncio.run(lyrics.fetch_lyrics(track, repo=REPO, http=http))

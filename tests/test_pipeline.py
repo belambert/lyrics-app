@@ -1,6 +1,7 @@
 import asyncio
 import time
 
+import httpx
 import pytest
 
 from lyrics_app import pipeline as pl
@@ -15,19 +16,20 @@ def make(tmp_path):
 
     def make(**changes) -> Pipeline:
         s = Settings(**{"mock": True, "cache_dir": tmp_path, **changes})
-        return Pipeline(LyricsCache(tmp_path), s)
+        offline = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(503)))
+        return Pipeline(LyricsCache(tmp_path), s, offline)
 
     return make
 
 
-async def lyrics_found(track, note, repo):
+async def lyrics_found(track, note, repo, http):
     return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hola"}]}
 
 
 def test_lookup_steps_are_visible_while_running(make, monkeypatch):
     pipe, seen = make(mock=False), []
 
-    async def fetch(track, note, repo):
+    async def fetch(track, note, repo, http):
         note("Checking")
         seen.extend(pipe.cache["steps"]["lyrics"]["steps"])
 
@@ -42,7 +44,7 @@ def test_lookup_steps_are_visible_while_running(make, monkeypatch):
 
 
 def test_translation_failure_exposes_debug_info(make, monkeypatch):
-    async def fail(lines, title, artist, s, attempts):
+    async def fail(lines, title, artist, s, http, attempts):
         attempts.append({"problem": "Bad JSON", "response": "nope", "seconds": 1.5})
         raise ValueError("unusable")
 
@@ -113,7 +115,7 @@ def test_repo_recheck_is_throttled_and_skips_pasted_lyrics(make):
 
 
 def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):
-    async def slow(texts, title, artist, s, attempts):
+    async def slow(texts, title, artist, s, http, attempts):
         await asyncio.sleep(10)
 
     pipe, tid = make(mock=False), "mock:track:busy"
