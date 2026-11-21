@@ -8,9 +8,7 @@ from __future__ import annotations
 from typing import Literal, NotRequired, TypedDict
 
 LyricsStatus = Literal["loading", "ready", "not_found", "error"]
-TranslationStatus = Literal[
-    "pending", "deferred", "loading", "ready", "skipped", "disabled", "error"
-]
+TranslationStatus = Literal["pending", "loading", "ready", "skipped", "disabled", "error"]
 PlaybackState = Literal["playing", "paused", "stopped", "error"]
 
 

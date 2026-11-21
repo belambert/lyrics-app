@@ -63,25 +63,6 @@ def test_translation_failure_exposes_debug_info(make, monkeypatch):
     assert t["debug"]["attempts"][0]["response"] == "nope"
 
 
-def test_shuffle_prefetch_translates_only_once_the_song_plays(make):
-    pipe, tid = make(), "mock:track:shuffled"
-
-    async def go():
-        pipe.seen[tid] = {"id": tid, "name": "Guess", "artist": "Queue"}
-        pipe.deferred.add(tid)
-        pipe.ensure(tid)
-        await pipe._tasks[tid]
-        assert pipe.cache[tid]["lyrics"]["status"] == "ready"
-        assert pipe.cache[tid]["translation"]["status"] == "deferred"
-
-        pipe.undefer(tid)
-        await pipe._tasks[tid]
-        assert pipe.cache[tid]["translation"]["status"] == "ready"
-        assert tid not in pipe.deferred
-
-    asyncio.run(go())
-
-
 def test_cached_plain_lyrics_pick_up_a_new_repo_file(make, monkeypatch):
     pipe, tid = make(mock=False), "spotify:track:plain"
     monkeypatch.setattr(pl, "fetch_repo", lyrics_found)
@@ -162,7 +143,7 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
     async def play_all():
         for tid in ids:
             pipe.playing({"track": {"id": tid, "name": "Song", "artist": "A"}, "is_ad": False})
-            pipe._retries[tid] = [time.time(), 1]
+            pipe._repo_checked[tid] = time.time()
             pipe.ensure(tid)
             await pipe._tasks[tid]
             await asyncio.sleep(0)  # let the done callback run
@@ -171,7 +152,7 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
     asyncio.run(play_all())
     first = ids[0]
     assert pipe.cache.get(first) is None and first not in pipe.seen
-    assert set(pipe._retries) == set(ids[1:])
+    assert set(pipe._repo_checked) == set(ids[1:])
 
     async def view_again():
         e = pipe.view(first)

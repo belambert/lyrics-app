@@ -59,12 +59,7 @@ async def lifespan(_: FastAPI):
     async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=10) as client:
         spotify_api.use_http_client(client)
         pipeline = Pipeline(LyricsCache(settings.cache_dir), settings, client)
-        task = None
-        if not settings.mock and spotify_api.enabled():
-            task = asyncio.create_task(pipeline.prefetch_loop())
         yield
-        if task:
-            task.cancel()
 
 
 app = FastAPI(title="Lyrics", lifespan=lifespan)
@@ -123,9 +118,8 @@ def _cross_site(request: Request) -> bool:
 async def now() -> dict[str, Any]:
     info = await player.now_playing()
     pipeline.playing(info)
-    current = t["id"] if (t := info.get("track")) else None
     # the page's clock (say, a phone's) may disagree with ours; this lets it convert sampled_at
-    return {**info, "next_status": pipeline.next_status(current), "server_time": time.time() * 1000}
+    return {**info, "server_time": time.time() * 1000}
 
 
 @app.get("/api/lyrics")
@@ -244,7 +238,7 @@ def main() -> None:
     which = translate.backend(s)
     print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}")
     if s.mock:
-        print("  Prefetch: off (mock mode)\n")
+        print("  Spotify: not used (mock mode)\n")
     elif not spotify_api.enabled():
         print("  Spotify: set SPOTIFY_CLIENT_ID in .env, then restart and log in\n")
     elif not spotify_api.logged_in():
