@@ -10,7 +10,13 @@ from collections import OrderedDict
 from collections.abc import Callable, KeysView
 from pathlib import Path
 
+from pydantic import TypeAdapter, ValidationError
+
 from .models import TrackLyrics
+
+# the routes' responses are checked against these types, so a file saved by an older
+# version (e.g. a source that no longer exists) must not get back into memory
+_schema = TypeAdapter(TrackLyrics)
 
 
 class LyricsCache:
@@ -30,14 +36,14 @@ class LyricsCache:
         return self._entries[track_id]
 
     def load(self, track_id: str) -> TrackLyrics | None:
-        """Read a saved entry from disk into memory; None if there isn't one or it's corrupt."""
+        """Read a saved entry from disk into memory; None if there isn't one or it's unusable."""
         path = self._path(track_id)
         if not path.exists():
             return None
         try:
-            tl = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError, UnicodeDecodeError:
-            # e.g. a partial write from before saves were atomic; drop it so the track is looked up again
+            tl = _schema.validate_json(path.read_bytes())
+        except ValidationError:
+            # corrupt (a partial write) or from an older format; the track is looked up again
             path.unlink(missing_ok=True)
             return None
         self._entries[track_id] = tl

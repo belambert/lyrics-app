@@ -1,8 +1,13 @@
+import json
+
 from lyrics_app.cache import LyricsCache
+
+TRACK = {"id": "x", "name": "S", "artist": "A", "album": "B", "duration_ms": 1, "artwork_url": None}
 
 
 def entry(status):
-    return {"track": {"id": "spotify:track:x"}, "lyrics": {"status": status}}
+    lyrics = {"status": status, "synced": False, "instrumental": False, "lines": []}
+    return {"track": TRACK, "lyrics": lyrics, "translation": {"status": "skipped"}}
 
 
 def test_ready_entries_survive_a_restart(tmp_path):
@@ -40,6 +45,14 @@ def test_corrupt_file_is_a_miss(tmp_path):
 
     assert LyricsCache(tmp_path).load("t") is None
     assert not path.exists()
+
+
+def test_entry_in_an_older_format_is_a_miss(tmp_path):
+    old = entry("ready")
+    old["lyrics"]["source"] = "manual"  # pasted lyrics, which no longer exist
+    (tmp_path / "t.json").write_text(json.dumps(old))
+    assert LyricsCache(tmp_path).load("t") is None
+    assert not (tmp_path / "t.json").exists()
 
 
 def test_undecodable_file_is_a_miss(tmp_path):
