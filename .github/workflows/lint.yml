@@ -13,3 +13,4 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv run black --check src tests
       - run: uv run isort --check src tests
+      - run: uv run mypy src
