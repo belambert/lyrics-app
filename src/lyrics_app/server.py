@@ -18,6 +18,7 @@ import webbrowser
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
@@ -35,6 +36,7 @@ from .pipeline import Pipeline
 from .player import MockPlayer, Player, WebApiPlayer
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 # set by configure() before the app starts
 settings: Settings
@@ -70,6 +72,14 @@ async def require_password(request: Request, call_next):
 
 
 @app.middleware("http")
+async def reject_cross_site(request: Request, call_next):
+    """Refuse cross-site POSTs etc., since browsers attach basic auth to them automatically."""
+    if request.method not in SAFE_METHODS and _cross_site(request):
+        return Response("Cross-site request refused", 403)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def revalidate_ui(request: Request, call_next):
     """Make browsers check for a new page/CSS/JS on each load; phones otherwise keep stale copies."""
     response = await call_next(request)
@@ -87,6 +97,16 @@ def _password_ok(header: str) -> bool:
     except binascii.Error, UnicodeDecodeError:
         return False
     return secrets.compare_digest(given.encode(), settings.password.encode())  # any username works
+
+
+def _cross_site(request: Request) -> bool:
+    # "none" means the user did it directly (typed URL, bookmark)
+    if site := request.headers.get("sec-fetch-site"):
+        return site not in ("same-origin", "none")
+    # older browsers: Origin's host must match Host, which Fly's proxy keeps as the public host
+    if origin := request.headers.get("origin"):
+        return urlsplit(origin).netloc != request.headers.get("host")
+    return False  # not a browser (curl, scripts), so no ambient credentials to abuse
 
 
 # ---------------------------------------------------------------- API
