@@ -47,7 +47,6 @@ flowchart LR
         WEB["Spotify Web API"]
         GH["GitHub raw<br/>belambert/lrc-lyrics"]
         LRC["LRCLIB"]
-        OVH["lyrics.ovh"]
         OR["OpenRouter"]
         CC["claude -p<br/>(Claude Code CLI)"]
     end
@@ -61,7 +60,6 @@ flowchart LR
     SRV --> LYR
     LYR --> GH
     LYR --> LRC
-    LYR --> OVH
     SRV --> TR
     TR --> PR
     TR --> OR
@@ -72,7 +70,7 @@ flowchart LR
 | Module           | Responsibility                                                                         |
 |------------------|----------------------------------------------------------------------------------------|
 | `server.py`      | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
-| `lyrics.py`      | lrc-lyrics → LRCLIB → lyrics.ovh lookup chain, LRC and plain-text parsing, mock data   |
+| `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing, mock data                |
 | `translate.py`   | Backend selection, prompt rendering, model calls, reply validation and retry           |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
 | `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
@@ -159,7 +157,7 @@ classDiagram
         synced: bool
         instrumental: bool
         lines: list~Line~
-        source: github | lyrics.ovh | manual
+        source: github | manual
         source_id: int  "LRCLIB id"
         steps: list~str~
     }
@@ -271,7 +269,7 @@ sequenceDiagram
     end
     S-->>B: Entry, done=false
 
-    Note over L: lrc-lyrics on GitHub, then LRCLIB, then lyrics.ovh
+    Note over L: lrc-lyrics on GitHub, then LRCLIB
     L-->>S: Lyrics or None
     S->>C: save (lyrics ready)
     alt deferred (shuffle prefetch)
@@ -301,12 +299,9 @@ flowchart TD
     X -- hit --> R2[synced, plain or instrumental]
     X -- miss --> Y["LRCLIB /search by title and artist,<br/>then by keywords; best by duration"]
     Y -- hit --> R2
-    Y -- miss --> O[lyrics.ovh]
-    X -. "5xx after 6 tries" .-> O
-    O -- hit --> R3[plain, source=lyrics.ovh]
-    O -- miss --> E{LRCLIB errored?}
-    E -- yes --> ERR[raise: status=error]
-    E -- no --> NF[None: status=not_found]
+    Y -- miss --> NF[None: status=not_found]
+    X -. "5xx after 6 tries" .-> ERR[raise: status=error]
+    Y -. "5xx after 6 tries" .-> ERR
 ```
 
 Translation sends only non-blank lines, numbered, in one prompt. A reply is
