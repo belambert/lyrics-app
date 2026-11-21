@@ -1,7 +1,7 @@
 name: Deploy
 on:
-  push:
-    branches: [main]
+  release:
+    types: [published]
 
 jobs:
   lint:
@@ -18,6 +18,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
-      # skipped until the token is added, so main doesn't go red before Fly is set up
-      - if: env.FLY_API_TOKEN != ''
-        run: flyctl deploy --remote-only
+      - run: flyctl deploy --remote-only

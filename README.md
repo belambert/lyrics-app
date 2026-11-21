@@ -72,11 +72,13 @@ Saved lyrics, translations and the Spotify login live on the volume, so they sur
 
 ### Deploying from GitHub
 
-Every push to `main` runs lint and tests, then deploys to Fly if they pass. To turn it on, create a deploy token and add it to the repo as an Actions secret named `FLY_API_TOKEN` (Settings → Secrets and variables → Actions):
+Publishing a GitHub release runs lint and tests on the release's tag, then deploys to Fly if they pass. Pushes to `main` only run lint and tests. The deploy needs a deploy token, added to the repo as an Actions secret named `FLY_API_TOKEN` (Settings → Secrets and variables → Actions):
 
     fly tokens create deploy -a lyrics-belambert
 
-Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token.
+App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token. To deploy, create a release from the Releases page, or from the command line:
+
+    gh release create v0.1.0 --generate-notes
 
 ## Using it
 
