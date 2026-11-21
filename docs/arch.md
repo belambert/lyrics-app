@@ -480,10 +480,6 @@ Ordered roughly by value for effort.
 
 ### Correctness and Robustness
 
-2. **Serialize token refreshes.** Concurrent requests (the page poll and the
-   prefetch loop) can both see an expiring token and refresh twice. An
-   `asyncio.Lock` around `_access_token`'s refresh avoids this and the brief window
-   where one refresh's failure logs the user out.
 4. **Bound memory.** The cache's entries and the pipeline's `seen` and `_tasks`
    grow for the life of the process. That's fine on a laptop, but the Fly VM has
    256 MB. Evicting entries for tracks not viewed recently (they're on disk anyway)
