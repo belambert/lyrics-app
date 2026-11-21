@@ -91,6 +91,22 @@ def test_repo_miss_falls_back_to_lrclib():
     assert hosts == ["raw.githubusercontent.com", "lrclib.net"]
 
 
+def test_repo_tries_the_release_that_was_asked_for_first():
+    paths: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        paths.append(req.url.path)
+        found = req.url.path.endswith("/played.lrc")
+        return httpx.Response(200, text="[00:01.00] hi") if found else httpx.Response(404)
+
+    track = {**TRACK, "id": "spotify:track:played", "linked_id": "spotify:track:asked"}
+    log = lyrics.Log()
+    result = asyncio.run(lyrics.fetch_repo(track, log, repo=REPO, client=mock_http(handler)))
+
+    assert result and result["source"] == "github"
+    assert [s["query"] for s in log.steps] == ["lyrics/asked.lrc", "lyrics/played.lrc"]
+
+
 def test_repo_error_falls_back_to_lrclib():
     def fail(req: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down", request=req)

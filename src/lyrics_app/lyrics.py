@@ -109,12 +109,23 @@ async def fetch_lyrics(
 async def fetch_repo(
     track: Track, log: Log, *, repo: str, client: httpx.AsyncClient
 ) -> LyricsResult | None:
-    """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable."""
-    prefix = "spotify:track:"
-    if not repo or not track.get("id", "").startswith(prefix):
-        return None
-    path = f"lyrics/{track['id'].removeprefix(prefix)}.lrc"
+    """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable.
 
+    Tries the release that was asked for too, when Spotify played another.
+    """
+    if not repo:
+        return None
+    for id in (track.get("linked_id"), track.get("id")):
+        if id and id.startswith("spotify:track:"):
+            if result := await _fetch_lrc(id, log, repo, client):
+                return result
+    return None
+
+
+async def _fetch_lrc(
+    id: str, log: Log, repo: str, client: httpx.AsyncClient
+) -> LyricsResult | None:
+    path = f"lyrics/{id.removeprefix('spotify:track:')}.lrc"
     step = log.attempt("GitHub", f"LRC file in {repo}", path)
     try:
         r = await client.get(f"https://raw.githubusercontent.com/{repo}/main/{path}")
