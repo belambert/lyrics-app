@@ -7,6 +7,7 @@ knows what's playing.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -27,6 +28,7 @@ API_URL = "https://api.spotify.com/v1/me/player"
 
 _client_id = ""
 _http_client: httpx.AsyncClient  # set by use_http_client() once the app starts
+_refresh_lock: asyncio.Lock  # likewise, so it belongs to the app's event loop
 _verifiers: dict[str, str] = {}  # state -> PKCE code verifier, for logins in flight
 _token: dict[str, Any] | None = None
 _token_path: Path | None = None
@@ -43,8 +45,9 @@ def configure(client_id: str, cache_dir: Path) -> None:
 
 def use_http_client(client: httpx.AsyncClient) -> None:
     """Send requests through the app's shared HTTP client."""
-    global _http_client
+    global _http_client, _refresh_lock
     _http_client = client
+    _refresh_lock = asyncio.Lock()
 
 
 def enabled() -> bool:
@@ -111,20 +114,27 @@ async def finish_login(code: str, state: str, redirect_uri: str) -> None:
 
 
 async def _access_token() -> str | None:
+    if _token is not None and not _expiring(_token):
+        return _token["access_token"]
+    # one refresh at a time; callers that waited reuse its result instead of refreshing again
+    async with _refresh_lock:
+        if _token is not None and _expiring(_token):
+            await _refresh(_token["refresh_token"])
+    return _token["access_token"] if _token else None
+
+
+def _expiring(token: dict[str, Any]) -> bool:
+    return token["expires_at"] - 60 < time.time()
+
+
+async def _refresh(refresh_token: str) -> None:
     global _token
-    if _token is None:
-        return None
-    if _token["expires_at"] - 60 < time.time():
-        try:
-            await _token_request(
-                {"grant_type": "refresh_token", "refresh_token": _token["refresh_token"]}
-            )
-        except httpx.HTTPStatusError:  # revoked or expired: log in again
-            _token = None
-            if _token_path:
-                _token_path.unlink(missing_ok=True)
-            return None
-    return _token["access_token"]
+    try:
+        await _token_request({"grant_type": "refresh_token", "refresh_token": refresh_token})
+    except httpx.HTTPStatusError:  # revoked or expired: log in again
+        _token = None
+        if _token_path:
+            _token_path.unlink(missing_ok=True)
 
 
 class RateLimited(Exception):
