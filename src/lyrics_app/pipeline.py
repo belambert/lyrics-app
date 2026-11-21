@@ -17,7 +17,7 @@ import httpx
 from . import translate
 from .cache import LyricsCache
 from .config import Settings
-from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
+from .lyrics import MOCK_LRC, MOCK_TRANSLATION, Log, fetch_lyrics, fetch_repo, finish, parse_lrc
 from .models import LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
 REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
@@ -148,43 +148,44 @@ class Pipeline:
 
     async def _lookup(self, track_id: str) -> None:
         tl = self.cache[track_id]
-        start = time.monotonic()
-        steps: list[str] = []
-        tl["lyrics"]["steps"] = steps  # the page shows these while the lookup runs
-
-        def note(text: str) -> None:
-            steps.append(f"{time.monotonic() - start:.1f}s  {text}")
+        log = Log()
+        tl["lyrics"]["steps"] = log.steps  # the page shows these as they happen
 
         result: LyricsResult | None
         try:
             if self.settings.mock:
+                step = log.attempt("Mock", "built-in lyrics", track_id)
                 await asyncio.sleep(0.4)
+                finish(step, "found", "synced")
                 result = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
             else:
                 result = await fetch_lyrics(
-                    tl["track"], note, repo=self.settings.lyrics_repo, client=self.client
+                    tl["track"], log, repo=self.settings.lyrics_repo, client=self.client
                 )
         except Exception as ex:
-            tl["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
+            error = f"{type(ex).__name__}: {ex}"
+            if log.steps and log.steps[-1]["outcome"] == "trying":
+                finish(log.steps[-1], "failed", error)
+            tl["lyrics"] = {"status": "error", "error": error, "steps": log.steps}
             tl["translation"] = {"status": "skipped"}
             return
         if not result:
-            tl["lyrics"] = {"status": "not_found"}
+            tl["lyrics"] = {"status": "not_found", "steps": log.steps}
             tl["translation"] = {"status": "skipped"}
             return
-        await self._use_lyrics(track_id, result)
+        await self._use_lyrics(track_id, result, log)
 
     async def _recheck_repo(self, track_id: str) -> None:
         """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
         self._repo_checked[track_id] = time.time()
-        tl = self.cache[track_id]
+        tl, log = self.cache[track_id], Log()
         repo = self.settings.lyrics_repo
-        if result := await fetch_repo(tl["track"], lambda _: None, repo=repo, client=self.client):
-            await self._use_lyrics(track_id, result)
+        if result := await fetch_repo(tl["track"], log, repo=repo, client=self.client):
+            await self._use_lyrics(track_id, result, log)
 
-    async def _use_lyrics(self, track_id: str, result: LyricsResult) -> None:
+    async def _use_lyrics(self, track_id: str, result: LyricsResult, log: Log) -> None:
         tl = self.cache[track_id]
-        tl["lyrics"] = {"status": "ready", **result}
+        tl["lyrics"] = {"status": "ready", **result, "steps": log.steps}
         self.cache.save(track_id)
         await self._translate(track_id)
 

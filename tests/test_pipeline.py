@@ -33,16 +33,17 @@ def make(tmp_path):
     return make
 
 
-async def lyrics_found(track, note, repo, client):
+async def lyrics_found(track, log, repo, client):
     return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hola"}]}
 
 
-def test_lookup_steps_are_visible_while_running(make, monkeypatch):
+def test_lookup_steps_are_visible_while_running_and_kept(make, monkeypatch):
     pipe, seen = make(mock=False), []
 
-    async def fetch(track, note, repo, client):
-        note("Checking")
+    async def fetch(track, log, repo, client):
+        log.attempt("LRCLIB", "exact match", "q: x")
         seen.extend(pipe.cache["steps"]["lyrics"]["steps"])
+        raise RuntimeError("down")
 
     monkeypatch.setattr(pl, "fetch_lyrics", fetch)
     entry = {"track": {}, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
@@ -50,8 +51,9 @@ def test_lookup_steps_are_visible_while_running(make, monkeypatch):
 
     asyncio.run(pipe._lookup("steps"))
 
-    assert len(seen) == 1 and seen[0].endswith("s  Checking")
-    assert entry["lyrics"] == {"status": "not_found"}
+    assert [s["method"] for s in seen] == ["exact match"]
+    [step] = entry["lyrics"]["steps"]
+    assert step["outcome"] == "failed" and step["detail"] == "RuntimeError: down"
 
 
 def test_translation_failure_exposes_debug_info(make, monkeypatch):
@@ -175,7 +177,7 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
 
 
 def test_tracks_with_a_running_job_are_not_evicted(make, monkeypatch):
-    async def slow(track, note, repo, client):
+    async def slow(track, log, repo, client):
         await asyncio.sleep(10)
 
     monkeypatch.setattr(pl, "MAX_TRACKS", 1)

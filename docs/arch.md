@@ -190,7 +190,15 @@ classDiagram
         lines: list~Line~
         source: github
         source_id: int  "LRCLIB id"
-        steps: list~str~
+        steps: list~Step~
+    }
+    class Step {
+        t: float  "seconds into the lookup"
+        source: str
+        method: str
+        query: str  "search terms or path"
+        outcome: trying | found | missed | failed
+        detail: str
     }
     class Line {
         t: int | None  "ms"
@@ -209,6 +217,7 @@ classDiagram
     TrackLyrics --> Lyrics
     TrackLyrics --> Translation
     Lyrics --> "*" Line
+    Lyrics --> "*" Step
 ```
 
 `/api/now` adds `server_time` to `NowPlaying`; `/api/lyrics`
@@ -354,7 +363,7 @@ sequenceDiagram
         end
     else not cached
         S->>S: TrackLyrics(lyrics=loading, translation=pending)
-        S->>L: start _lookup job: fetch_lyrics(track, note)
+        S->>L: start _lookup job: fetch_lyrics(track, log)
     end
     S-->>B: event: TrackLyrics, done=false
 
@@ -368,7 +377,7 @@ sequenceDiagram
     loop every 250 ms until done, in memory
         S->>S: view() changed?
         opt changed
-            S-->>B: event: TrackLyrics (+ steps while loading)
+            S-->>B: event: TrackLyrics (+ lookup steps)
             B->>B: render.render()
         end
     end

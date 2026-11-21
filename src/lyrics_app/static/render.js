@@ -1,17 +1,22 @@
 // Drawing the lyrics, highlighting the current line, scrolling and the progress bar.
 
-import { $, S } from "./state.js";
+import { $, S, store } from "./state.js";
 import { findLine, position } from "./timing.js";
 
 export const scroller = $("scroller");
 export const linesEl = $("lines");
 export const autoScroll = $("auto-scroll"); // only shown for lyrics without timestamps
+const lookup = $("lookup");
+
+lookup.open = store.get("lookup-open", true);
+lookup.addEventListener("toggle", () => store.set("lookup-open", lookup.open));
 
 export function clearLyrics() {
   linesEl.replaceChildren();
   S.lines = []; S.lineEls = []; S.synced = false; S.active = -2; S.renderKey = null;
   S.progressOffset = 0; S.adoptScroll = false;
   scroller.scrollTop = 0;
+  lookup.hidden = true; S.lookupKey = null;
 }
 
 export function showMessage(title, detail) {
@@ -30,14 +35,19 @@ export function syncOffsetUI() {
 }
 
 export function render(entry) {
+  renderLyrics(entry);
+  renderLookup(entry.lyrics);
+}
+
+function renderLyrics(entry) {
   const L = entry.lyrics, T = entry.translation;
-  const key = `${L.status}|${T.status}|${L.steps?.length}`;
+  const key = `${L.status}|${T.status}`;
   if (key === S.renderKey) return;
   S.renderKey = key;
   $("status").hidden = true;
   $("autoscroll-toggle").hidden = true;
 
-  if (L.status === "loading") return showMessage("Finding lyrics…", (L.steps || []).slice(-4).join("\n"));
+  if (L.status === "loading") return showMessage("Finding lyrics…");
   if (L.status === "not_found") {
     clearLyrics(); S.renderKey = key;
     return showMessage("No lyrics found for this song", "Try ↻ Refetch later.");
@@ -98,6 +108,40 @@ export function render(entry) {
   linesEl.replaceChildren(frag);
   S.active = -2; // force highlight + scroll
   tick();
+}
+
+// What the lookup tried, with which terms, and how each went; stays up while the song plays
+function renderLookup(L) {
+  const steps = L.steps || []; // none for songs cached before steps were kept
+  const key = L.status + JSON.stringify(steps);
+  if (key === S.lookupKey) return;
+  S.lookupKey = key;
+  lookup.hidden = !steps.length;
+
+  const found = steps.find((s) => s.outcome === "found");
+  lookup.querySelector("summary").textContent = {
+    loading: "Finding lyrics…",
+    ready: found ? `Lyrics from ${found.source}: ${found.method}` : "Lyrics found",
+    not_found: `No lyrics found after ${steps.length} tries`,
+    error: "Lyrics lookup failed",
+  }[L.status];
+
+  lookup.querySelector("ol").replaceChildren(...steps.map((s) => {
+    const li = document.createElement("li");
+    li.className = s.outcome;
+    const cell = (cls, text) => {
+      const el = document.createElement("span");
+      el.className = cls; el.textContent = text;
+      return el;
+    };
+    li.append(
+      s.outcome === "trying" ? cell("spinner", "") : cell("mark", { found: "✓", missed: "✗", failed: "!" }[s.outcome]),
+      cell("t", `${s.t.toFixed(1)}s`),
+      cell("how", `${s.source} · ${s.method}${s.detail ? ` — ${s.detail}` : ""}`),
+      cell("query", s.query),
+    );
+    return li;
+  }));
 }
 
 function noticeText(L, T) {

@@ -27,15 +27,18 @@ def test_lookup_reports_each_step(monkeypatch):
     client = mock_http(handler)
     monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
     track = {"name": "Song", "artist": "Artist", "album": "Album", "duration_ms": 180000}
-    steps: list[str] = []
+    log = lyrics.Log()
 
-    assert asyncio.run(lyrics.fetch_lyrics(track, steps.append, repo=REPO, client=client)) is None
-    assert steps == [
-        "Looking for an exact match on LRCLIB",
-        "LRCLIB is busy (HTTP 503), retrying in 2s",
-        "Searching LRCLIB by title and artist",
-        "Searching LRCLIB by keywords",
+    assert asyncio.run(lyrics.fetch_lyrics(track, log, repo=REPO, client=client)) is None
+    assert [(s["method"], s["outcome"], s["detail"]) for s in log.steps] == [
+        ("exact match", "missed", "no exact match"),
+        ("search by title and artist", "missed", "no results"),
+        ("keyword search", "missed", "no results"),
     ]
+    assert log.steps[0]["query"] == (
+        "track_name: Song · artist_name: Artist · album_name: Album · duration: 180"
+    )
+    assert log.steps[2]["query"] == "q: Song Artist"
 
 
 TRACK = {
@@ -65,9 +68,9 @@ def _mock_http(github) -> tuple[httpx.AsyncClient, list[str]]:
 def test_repo_hit_skips_lrclib():
     lrc = "[id:abc123]\n[ti:Song]\n[00:02.00] from github"
     client, hosts = _mock_http(lambda _: httpx.Response(200, text=lrc))
-    steps: list[str] = []
+    log = lyrics.Log()
 
-    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO, client=client))
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, log, repo=REPO, client=client))
     assert result == {
         "synced": True,
         "instrumental": False,
@@ -75,7 +78,9 @@ def test_repo_hit_skips_lrclib():
         "source": "github",
     }
     assert hosts == ["raw.githubusercontent.com"]
-    assert steps == ["Checking belambert/lrc-lyrics on GitHub"]
+    [step] = log.steps
+    assert step["source"] == "GitHub" and step["query"] == "lyrics/abc123.lrc"
+    assert step["outcome"] == "found" and step["detail"] == "1 timed lines"
 
 
 def test_repo_miss_falls_back_to_lrclib():
@@ -91,11 +96,13 @@ def test_repo_error_falls_back_to_lrclib():
         raise httpx.ConnectError("down", request=req)
 
     client, _ = _mock_http(fail)
-    steps: list[str] = []
+    log = lyrics.Log()
 
-    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO, client=client))
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, log, repo=REPO, client=client))
     assert result and result["source_id"] == 7
-    assert steps[1] == "GitHub unreachable (ConnectError), skipping"
+    github, exact = log.steps
+    assert (github["outcome"], github["detail"]) == ("failed", "unreachable (ConnectError)")
+    assert (exact["outcome"], exact["detail"]) == ("found", "LRCLIB #7, synced")
 
 
 def test_repo_skipped_for_non_spotify_ids():

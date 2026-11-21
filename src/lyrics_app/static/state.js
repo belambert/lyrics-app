@@ -21,6 +21,7 @@ export const S = {
   active: -2,
   offset: 0,
   renderKey: null,
+  lookupKey: null,  // what the lookup panel last drew
   lyricsStream: null, // EventSource for the current track's lyrics status
   lyricsTimer: null,  // fallback fetch after the stream fails
   userScrollUntil: 0,

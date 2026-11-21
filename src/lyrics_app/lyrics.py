@@ -7,14 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
-from typing import Any
+import time
+from typing import Any, Literal
 
 import httpx
 
-from .models import Line, LyricsResult, Track, TranslationResult
-
-Note = Callable[[str], None]
+from .models import Line, LyricsResult, Step, Track, TranslationResult
 
 LRCLIB = "https://lrclib.net/api"
 LRCLIB_TIMEOUT_S = 20
@@ -75,58 +73,99 @@ def _pick_best(results: list[dict], duration_s: float) -> dict | None:
     return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
 
 
-async def _get(
-    client: httpx.AsyncClient, path: str, params: dict[str, Any], note: Note
-) -> httpx.Response:
-    """GET with retries on 5xx (LRCLIB sometimes answers 503 'server is busy').
+class Log:
+    """A lookup's attempts, for the page: what was tried, with which terms, and how it went."""
 
-    Raises if it still fails, so an outage isn't mistaken for 'no lyrics exist'.
+    def __init__(self) -> None:
+        self.steps: list[Step] = []
+        self._start = time.monotonic()
+
+    def attempt(self, source: str, method: str, query: str) -> Step:
+        step: Step = {
+            "t": round(time.monotonic() - self._start, 1),
+            "source": source,
+            "method": method,
+            "query": query,
+            "outcome": "trying",
+        }
+        self.steps.append(step)
+        return step
+
+
+async def fetch_lyrics(
+    track: Track, log: Log | None = None, *, repo: str, client: httpx.AsyncClient
+) -> LyricsResult | None:
+    """The track's lyrics, or None if not found.
+
+    `repo` on GitHub first (skipped if empty), then LRCLIB. Raises if LRCLIB is down, so an
+    outage isn't reported as 'not found'. Each attempt is added to `log` as it starts.
     """
-    for attempt in range(6):
-        r = await client.get(
-            f"{LRCLIB}/{path}", params=params, timeout=LRCLIB_TIMEOUT_S, follow_redirects=True
-        )
-        if r.status_code < 500:
-            return r
-        if attempt < 5:
-            wait = 2 * (attempt + 1)
-            note(f"LRCLIB is busy (HTTP {r.status_code}), retrying in {wait}s")
-            await asyncio.sleep(wait)
-    raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
-
-
-async def _fetch_lrclib(track: Track, note: Note, client: httpx.AsyncClient) -> LyricsResult | None:
-    duration_s = track["duration_ms"] / 1000
-    data = None
-    # 1) exact lookup (fast, best match when metadata lines up)
-    note("Looking for an exact match on LRCLIB")
-    r = await _get(
-        client,
-        "get",
-        {
-            "track_name": track["name"],
-            "artist_name": track["artist"],
-            "album_name": track["album"],
-            "duration": round(duration_s),
-        },
-        note,
+    log = log or Log()
+    return await fetch_repo(track, log, repo=repo, client=client) or await _fetch_lrclib(
+        track, log, client
     )
-    if r.status_code == 200 and _has_lyrics(r.json()):
-        data = r.json()
+
+
+async def fetch_repo(
+    track: Track, log: Log, *, repo: str, client: httpx.AsyncClient
+) -> LyricsResult | None:
+    """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable."""
+    prefix = "spotify:track:"
+    if not repo or not track.get("id", "").startswith(prefix):
+        return None
+    path = f"lyrics/{track['id'].removeprefix(prefix)}.lrc"
+
+    step = log.attempt("GitHub", f"LRC file in {repo}", path)
+    try:
+        r = await client.get(f"https://raw.githubusercontent.com/{repo}/main/{path}")
+    except httpx.HTTPError as ex:  # GitHub being down shouldn't block LRCLIB
+        finish(step, "failed", f"unreachable ({type(ex).__name__})")
+        return None
+    if r.status_code != 200:
+        if r.status_code == 404:
+            finish(step, "missed", "no such file")
+        else:
+            finish(step, "failed", f"HTTP {r.status_code}")
+        return None
+    if not (lines := parse_lrc(r.text)):
+        finish(step, "missed", "file has no timed lines")
+        return None
+    finish(step, "found", f"{len(lines)} timed lines")
+    return {"synced": True, "instrumental": False, "lines": lines, "source": "github"}
+
+
+async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> LyricsResult | None:
+    duration_s = track["duration_ms"] / 1000
+
+    # 1) exact lookup (fast, best match when metadata lines up)
+    params: dict[str, Any] = {
+        "track_name": track["name"],
+        "artist_name": track["artist"],
+        "album_name": track["album"],
+        "duration": round(duration_s),
+    }
+    step = log.attempt("LRCLIB", "exact match", _terms(params))
+    r = await _get(client, "get", params, step)
+    data = r.json() if r.status_code == 200 and _has_lyrics(r.json()) else None
+    _report(step, data, "no exact match")
 
     # 2) fuzzy search with a cleaned-up title
-    if data is None:
-        for how, params in (
-            (
-                "title and artist",
-                {"track_name": _clean_title(track["name"]), "artist_name": track["artist"]},
-            ),
-            ("keywords", {"q": f"{_clean_title(track['name'])} {track['artist']}"}),
-        ):
-            note(f"Searching LRCLIB by {how}")
-            r = await _get(client, "search", params, note)
-            if r.status_code == 200 and (data := _pick_best(r.json(), duration_s)):
-                break
+    title = _clean_title(track["name"])
+    searches = (
+        ("search by title and artist", {"track_name": title, "artist_name": track["artist"]}),
+        ("keyword search", {"q": f"{title} {track['artist']}"}),
+    )
+    for method, params in searches:
+        if data:
+            break
+        step = log.attempt("LRCLIB", method, _terms(params))
+        r = await _get(client, "search", params, step)
+        results = r.json() if r.status_code == 200 else []
+        data = _pick_best(results, duration_s)
+        miss = (
+            f"{len(results)} results, none close to the song's length" if results else "no results"
+        )
+        _report(step, data, miss)
 
     if data is None:
         return None
@@ -147,43 +186,43 @@ async def _fetch_lrclib(track: Track, note: Note, client: httpx.AsyncClient) -> 
     }
 
 
-async def fetch_repo(
-    track: Track, note: Note, *, repo: str, client: httpx.AsyncClient
-) -> LyricsResult | None:
-    """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable."""
-    prefix = "spotify:track:"
-    if not repo or not track.get("id", "").startswith(prefix):
-        return None
-    id = track["id"].removeprefix(prefix)
-
-    note(f"Checking {repo} on GitHub")
-    url = f"https://raw.githubusercontent.com/{repo}/main/lyrics/{id}.lrc"
-    try:
-        r = await client.get(url)
-    except httpx.HTTPError as ex:  # GitHub being down shouldn't block LRCLIB
-        note(f"GitHub unreachable ({type(ex).__name__}), skipping")
-        return None
-    if r.status_code != 200:
-        if r.status_code != 404:
-            note(f"GitHub answered HTTP {r.status_code}, skipping")
-        return None
-    if not (lines := parse_lrc(r.text)):
-        return None
-    return {"synced": True, "instrumental": False, "lines": lines, "source": "github"}
+def finish(step: Step, outcome: Literal["found", "missed", "failed"], detail: str) -> None:
+    """Record how an attempt went."""
+    step["outcome"], step["detail"] = outcome, detail
 
 
-async def fetch_lyrics(
-    track: Track, note: Note = lambda _: None, *, repo: str, client: httpx.AsyncClient
-) -> LyricsResult | None:
-    """The track's lyrics, or None if not found.
+def _terms(params: dict[str, Any]) -> str:
+    return " · ".join(f"{k}: {v}" for k, v in params.items())
 
-    `repo` on GitHub first (skipped if empty), then LRCLIB. Raises if LRCLIB is down, so an
-    outage isn't reported as 'not found'. `note` is called with a short
-    description as each step starts.
+
+def _report(step: Step, data: dict | None, miss: str) -> None:
+    if not data:
+        finish(step, "missed", miss)
+        return
+    kind = "synced" if data.get("syncedLyrics") else "plain, not synced"
+    if data.get("instrumental"):
+        kind = "instrumental"
+    finish(step, "found", f"LRCLIB #{data.get('id')}, {kind}")
+
+
+async def _get(
+    client: httpx.AsyncClient, path: str, params: dict[str, Any], step: Step
+) -> httpx.Response:
+    """GET with retries on 5xx (LRCLIB sometimes answers 503 'server is busy').
+
+    Raises if it still fails, so an outage isn't mistaken for 'no lyrics exist'.
     """
-    return await fetch_repo(track, note, repo=repo, client=client) or await _fetch_lrclib(
-        track, note, client
-    )
+    for attempt in range(6):
+        r = await client.get(
+            f"{LRCLIB}/{path}", params=params, timeout=LRCLIB_TIMEOUT_S, follow_redirects=True
+        )
+        if r.status_code < 500:
+            return r
+        if attempt < 5:
+            wait = 2 * (attempt + 1)
+            step["detail"] = f"busy (HTTP {r.status_code}), retrying in {wait}s"
+            await asyncio.sleep(wait)
+    raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
 
 
 # Original placeholder lyrics for the mock player (LYRICS_MOCK=1).

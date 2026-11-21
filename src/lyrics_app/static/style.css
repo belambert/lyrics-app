@@ -68,6 +68,26 @@ header {
   background: var(--panel); color: rgba(255, 255, 255, 0.75); white-space: nowrap;
 }
 
+/* Lookup steps: what was tried for these lyrics */
+#lookup {
+  flex: none; width: calc(100% - 48px); max-width: 860px; margin: 0 auto 8px;
+  font-size: 12px; color: rgba(255, 255, 255, 0.6);
+  background: var(--panel); padding: 6px 12px; border-radius: 8px;
+}
+#lookup[hidden] { display: none; }
+#lookup summary { cursor: pointer; }
+#lookup ol { list-style: none; margin: 6px 0 2px; padding: 0; max-height: 24vh; overflow-y: auto; }
+#lookup li {
+  display: grid; grid-template-columns: 14px 38px 1fr; column-gap: 6px; align-items: baseline;
+  padding: 2px 0;
+}
+#lookup .t { font-variant-numeric: tabular-nums; color: var(--past); }
+#lookup .query { grid-column: 3; color: var(--past); overflow-wrap: anywhere; }
+#lookup .found .mark { color: var(--accent); }
+#lookup .failed .mark { color: var(--warn); }
+#lookup .found .how { color: rgba(255, 255, 255, 0.85); }
+#lookup .spinner { align-self: center; }
+
 /* Lyrics */
 main {
   flex: 1; overflow-y: auto; scrollbar-width: none;
@@ -161,6 +181,7 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
 @media (max-width: 600px) {
   header, footer { padding-left: 16px; padding-right: 16px; }
   main { padding: 0 16px; }
+  #lookup { width: calc(100% - 32px); }
   .actions { margin-left: 0; }
   .offset input { width: 96px; }
   .offset .step { padding: 6px 14px; }  /* finger-sized */
@@ -178,6 +199,8 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   }
 
   header, footer { padding-left: 16px; padding-right: 16px; }
+  #lookup { width: calc(100% - 32px); }
+  #lookup ol { max-height: 30vh; }
   footer { gap: 6px 12px; padding-top: 4px; padding-bottom: 8px; }
   .offset > span, .actions .lbl { display: none; }
   .offset { gap: 6px; }
