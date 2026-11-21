@@ -15,10 +15,11 @@ and caches the result as a JSON file per track.
 
 It runs in two places:
 
-- **Locally on a Mac**, reading the Spotify desktop app through AppleScript or,
-  after a login, the Spotify Web API.
-- **On Fly.io**, from the `Dockerfile`, always through the Web API, with the cache
-  on a persistent volume and HTTP basic auth in front.
+- **Locally**, on your own computer.
+- **On Fly.io**, from the `Dockerfile`, with the cache on a persistent volume and
+  HTTP basic auth in front.
+
+Either way it reads playback from the Spotify Web API, after a one-time login.
 
 ## Components
 
@@ -30,7 +31,7 @@ flowchart LR
 
     subgraph Server["lyrics_app (one process)"]
         SRV["server.py<br/>FastAPI routes, jobs,<br/>in-memory state, prefetch loop"]
-        PLY["player.py<br/>SpotifyPlayer / WebApiPlayer / MockPlayer"]
+        PLY["player.py<br/>WebApiPlayer / MockPlayer"]
         SAPI["spotify_api.py<br/>PKCE login, now playing,<br/>seek, queue, shuffle"]
         LYR["lyrics.py<br/>lookup chain, LRC parser"]
         TR["translate.py<br/>prompt, backends, JSON parsing"]
@@ -43,7 +44,6 @@ flowchart LR
     end
 
     subgraph External
-        APP["Spotify desktop app<br/>(osascript)"]
         WEB["Spotify Web API"]
         GH["GitHub raw<br/>belambert/lrc-lyrics"]
         LRC["LRCLIB"]
@@ -54,7 +54,6 @@ flowchart LR
 
     UI -- "GET /api/now (500 ms)<br/>GET /api/lyrics (1 s until done)<br/>POST refresh / custom / seek" --> SRV
     SRV --> PLY
-    PLY --> APP
     PLY --> SAPI
     SRV -- "prefetch loop" --> SAPI
     SAPI --> WEB
@@ -76,7 +75,7 @@ flowchart LR
 | `lyrics.py`      | lrc-lyrics → LRCLIB → lyrics.ovh lookup chain, LRC and plain-text parsing, mock data   |
 | `translate.py`   | Backend selection, prompt rendering, model calls, reply validation and retry           |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
-| `player.py`      | Three interchangeable players with `now_playing()` and `seek()`                        |
+| `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
 | `static/app.js`  | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
 
 Configuration comes from environment variables, loaded from `.env` by `server.py`
@@ -86,8 +85,8 @@ import time.
 ## Classes and Data
 
 Most of the code is module-level functions; the classes are the players and one
-exception. The players share an informal interface that `server._player()` picks
-from on every call, so logging in to Spotify switches players without a restart.
+exception. The players share an informal interface; `server.py` uses `MockPlayer`
+in mock mode and `WebApiPlayer` otherwise.
 
 ```mermaid
 classDiagram
@@ -95,10 +94,6 @@ classDiagram
         <<informal interface>>
         +now_playing() NowPlaying
         +seek(position_ms) None
-    }
-    class SpotifyPlayer {
-        +now_playing()
-        +seek(position_ms)
     }
     class WebApiPlayer {
         +REFRESH_S = 2
@@ -127,7 +122,6 @@ classDiagram
         -_access_token()
     }
 
-    Player <|.. SpotifyPlayer
     Player <|.. WebApiPlayer
     Player <|.. MockPlayer
     WebApiPlayer --> spotify_api : caches results for 2 s
@@ -148,7 +142,7 @@ classDiagram
         artwork_url: str | None
     }
     class NowPlaying {
-        state: playing | paused | stopped | not_running | error
+        state: playing | paused | stopped | error
         is_ad: bool
         track: Track
         position_ms: int
@@ -233,9 +227,7 @@ sequenceDiagram
         B->>S: GET /api/now
         S->>S: last_viewed = now
         S->>P: now_playing()
-        alt AppleScript
-            P->>Sp: osascript (desktop app)
-        else Web API, cache older than 2 s
+        opt cache older than 2 s
             P->>Sp: GET /me/player/currently-playing
         end
         P-->>S: NowPlaying + sampled_at
@@ -365,7 +357,7 @@ while any job for the song runs, so the page keeps polling and picks up the chan
 
 ### Prefetch Loop
 
-With a Spotify login, a background loop prepares the next song while a page is
+Once logged in to Spotify, a background loop prepares the next song while a page is
 open.
 
 ```mermaid
@@ -436,7 +428,7 @@ Ordered roughly by value for effort.
    `/api/lyrics/custom` on the hosted app. Requiring a custom header (for example
    `X-Requested-With`) or checking `Origin` on POSTs closes this.
 4. **Bound memory.** `entries`, `seen_tracks` and `jobs` grow for the life of the
-   process. That's fine on a Mac, but the Fly VM has 256 MB. Evicting entries for
+   process. That's fine on a laptop, but the Fly VM has 256 MB. Evicting entries for
    tracks not viewed recently (they're on disk anyway) keeps it flat.
 
 ### Structure
@@ -451,7 +443,7 @@ Ordered roughly by value for effort.
    and the valid status transitions live in scattered `if` checks. `TypedDict`s
    (which keep the JSON cache format unchanged) and `Literal` or `StrEnum`
    statuses would let mypy catch typos like a misspelt status. Adding a `Player`
-   `Protocol` replaces the `MockPlayer | SpotifyPlayer | WebApiPlayer` union.
+   `Protocol` makes the players' shared interface explicit.
 7. **Load settings once.** Every module reads `os.getenv` at import time, which is
    why `server.py` must call `load_dotenv` before its other imports and why
    `conftest.py` must set variables before importing. A small `Settings` object

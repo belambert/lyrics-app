@@ -9,7 +9,6 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY . .
 RUN uv sync --frozen --no-dev
 
-# no desktop app in the cloud, so read playback from the Web API
-ENV HOST=0.0.0.0 PORT=8080 NO_BROWSER=1 PLAYER=web-api CACHE_DIR=/data
+ENV HOST=0.0.0.0 PORT=8080 NO_BROWSER=1 CACHE_DIR=/data
 EXPOSE 8080
 CMD ["uv", "run", "--no-sync", "lyrics"]
