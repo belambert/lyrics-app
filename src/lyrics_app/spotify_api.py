@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 import secrets
 import time
 from pathlib import Path
@@ -19,27 +18,28 @@ from urllib.parse import urlencode
 
 import httpx
 
-CLIENT_ID = os.getenv("SPOTIFY_CLIENT_ID", "").strip()
 SCOPES = "user-read-playback-state user-read-currently-playing user-modify-playback-state"
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API_URL = "https://api.spotify.com/v1/me/player"
 
+_client_id = ""
 _verifiers: dict[str, str] = {}  # state -> PKCE code verifier, for logins in flight
 _token: dict[str, Any] | None = None
 _token_path: Path | None = None
 
 
-def configure(cache_dir: Path) -> None:
-    """Point at the cache folder and load a previously saved login, if any."""
-    global _token, _token_path
+def configure(client_id: str, cache_dir: Path) -> None:
+    """Set the app's client ID and load a login saved in the cache folder, if any."""
+    global _client_id, _token, _token_path
+    _client_id = client_id
     _token_path = cache_dir / "spotify_token.json"
     if _token_path.exists():
         _token = json.loads(_token_path.read_text())
 
 
 def enabled() -> bool:
-    return bool(CLIENT_ID)
+    return bool(_client_id)
 
 
 def logged_in() -> bool:
@@ -56,7 +56,7 @@ def authorize_url(redirect_uri: str) -> str:
         + "?"
         + urlencode(
             {
-                "client_id": CLIENT_ID,
+                "client_id": _client_id,
                 "response_type": "code",
                 "redirect_uri": redirect_uri,
                 "scope": SCOPES,
@@ -83,7 +83,7 @@ def _store(data: dict[str, Any]) -> None:
 
 async def _token_request(form: dict[str, str]) -> None:
     async with httpx.AsyncClient(timeout=15) as client:
-        r = await client.post(TOKEN_URL, data={"client_id": CLIENT_ID, **form})
+        r = await client.post(TOKEN_URL, data={"client_id": _client_id, **form})
     r.raise_for_status()
     _store(r.json())
 

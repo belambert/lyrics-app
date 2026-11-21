@@ -1,11 +1,17 @@
 import asyncio
 import time
+from dataclasses import replace
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from lyrics_app import server, spotify_api
+
+
+def use(monkeypatch, **changes):
+    """Override some of the server's settings for one test."""
+    monkeypatch.setattr(server, "settings", replace(server.settings, **changes))
 
 
 @pytest.fixture
@@ -34,11 +40,11 @@ def test_lyrics_load_for_the_playing_track(client):
 def test_lookup_steps_are_visible_while_running(monkeypatch):
     seen = []
 
-    async def fetch(track, note):
+    async def fetch(track, note, repo):
         note("Checking")
         seen.extend(server.entries["steps"]["lyrics"]["steps"])
 
-    monkeypatch.setattr(server, "MOCK", False)
+    use(monkeypatch, mock=False)
     monkeypatch.setattr(server, "fetch_lyrics", fetch)
     entry = {"track": {}, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
     monkeypatch.setitem(server.entries, "steps", entry)
@@ -50,12 +56,12 @@ def test_lookup_steps_are_visible_while_running(monkeypatch):
 
 
 def test_translation_failure_exposes_debug_info(monkeypatch):
-    async def fail(lines, title, artist, attempts):
+    async def fail(lines, title, artist, s, attempts):
         attempts.append({"problem": "Bad JSON", "response": "nope", "seconds": 1.5})
         raise ValueError("unusable")
 
-    monkeypatch.setattr(server, "MOCK", False)
-    monkeypatch.setattr(server.translate, "available", lambda: True)
+    use(monkeypatch, mock=False)
+    monkeypatch.setattr(server.translate, "available", lambda _: True)
     monkeypatch.setattr(server.translate, "translate_lines", fail)
     track = {"name": "Song", "artist": "Artist"}
     lyrics = {"status": "ready", "lines": [{"text": "hola"}, {"text": " "}]}
@@ -74,7 +80,7 @@ def test_unknown_track_is_404(client):
 
 
 def test_password(client, monkeypatch):
-    monkeypatch.setattr(server, "PASSWORD", "hunter2")
+    use(monkeypatch, password="hunter2")
     assert client.get("/").status_code == 401
     assert client.get("/", auth=("any", "wrong")).status_code == 401
     assert client.get("/", headers={"Authorization": "Basic %%%"}).status_code == 401
@@ -116,12 +122,12 @@ def test_shuffling_reads_spotify_player_state(monkeypatch):
 
 
 def test_cached_plain_lyrics_pick_up_a_new_repo_file(monkeypatch):
-    async def fetch_repo(track, note):
+    async def fetch_repo(track, note, repo):
         return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hi"}]}
 
-    monkeypatch.setattr(server, "MOCK", False)
+    use(monkeypatch, mock=False)
     monkeypatch.setattr(server, "fetch_repo", fetch_repo)
-    monkeypatch.setattr(server.translate, "available", lambda: False)
+    monkeypatch.setattr(server.translate, "available", lambda _: False)
     tid = "spotify:track:plain"
     lyrics = {"status": "ready", "synced": False, "lines": [{"t": None, "text": "hi"}]}
     entry = {"track": {"id": tid}, "lyrics": lyrics, "translation": {"status": "skipped"}}
@@ -150,15 +156,15 @@ def test_repo_recheck_is_throttled_and_skips_pasted_lyrics(monkeypatch):
 
 
 def test_refetch_during_a_translation_starts_a_fresh_lookup(monkeypatch):
-    async def fetch(track, note):
+    async def fetch(track, note, repo):
         return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hola"}]}
 
-    async def slow(texts, title, artist, attempts):
+    async def slow(texts, title, artist, s, attempts):
         await asyncio.sleep(10)
 
-    monkeypatch.setattr(server, "MOCK", False)
+    use(monkeypatch, mock=False)
     monkeypatch.setattr(server, "fetch_lyrics", fetch)
-    monkeypatch.setattr(server.translate, "available", lambda: True)
+    monkeypatch.setattr(server.translate, "available", lambda _: True)
     monkeypatch.setattr(server.translate, "translate_lines", slow)
     tid = "mock:track:busy"
     monkeypatch.setitem(server.seen_tracks, tid, {"id": tid, "name": "Song", "artist": "A"})

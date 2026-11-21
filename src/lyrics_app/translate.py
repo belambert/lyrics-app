@@ -1,12 +1,11 @@
 """Translates a whole song in one model call, keeping lines aligned 1:1.
 
-Calls OpenRouter with OPENROUTER_API_KEY, using any model it hosts (OPENROUTER_MODEL).
+Calls OpenRouter with an API key, using any model it hosts.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from pathlib import Path
@@ -15,9 +14,9 @@ from typing import Any
 
 import httpx
 
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "z-ai/glm-5.3")
+from .config import Settings
+
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-TARGET = os.getenv("TARGET_LANGUAGE", "English")
 MAX_DEBUG_CHARS = 4000  # of each raw model reply kept for the debugging panel
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
@@ -28,19 +27,20 @@ PROMPT = Template((PROMPTS_DIR / "translate.txt").read_text())  # $placeholders,
 # ------------------------------------------------------------ configuration
 
 
-def backend() -> str | None:
+def backend(s: Settings) -> str | None:
     """Which backend will be used, or None if nothing is configured."""
-    return "openrouter" if os.getenv("OPENROUTER_API_KEY") else None
+    return "openrouter" if s.openrouter_api_key else None
 
 
-def available() -> bool:
-    return backend() is not None
+def available(s: Settings) -> bool:
+    return backend(s) is not None
 
 
-def describe() -> dict[str, str | None]:
+def describe(s: Settings) -> dict[str, str | None]:
     """The backend and model that translations are configured to use."""
-    which = backend()
-    return {"backend": which, "model": OPENROUTER_MODEL if which else None, "target": TARGET}
+    which = backend(s)
+    model = s.openrouter_model if which else None
+    return {"backend": which, "model": model, "target": s.target_language}
 
 
 def unavailable_reason() -> str:
@@ -50,13 +50,13 @@ def unavailable_reason() -> str:
 # ------------------------------------------------------------ model call
 
 
-async def _call_openrouter(prompt: str) -> tuple[str, str, str | None]:
+async def _call_openrouter(prompt: str, s: Settings) -> tuple[str, str, str | None]:
     async with httpx.AsyncClient(timeout=180) as client:
         r = await client.post(
             OPENROUTER_URL,
-            headers={"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY']}"},
+            headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
             json={
-                "model": OPENROUTER_MODEL,
+                "model": s.openrouter_model,
                 "max_tokens": 8000,
                 # reasoning counts against max_tokens and can use it all, leaving no reply
                 "reasoning": {"effort": "low"},
@@ -72,7 +72,7 @@ async def _call_openrouter(prompt: str) -> tuple[str, str, str | None]:
         raise RuntimeError(f"OpenRouter: {detail[:300]}")
     choice = data["choices"][0]
     content = choice["message"].get("content") or ""
-    return content, data.get("model", OPENROUTER_MODEL), choice.get("finish_reason")
+    return content, data.get("model", s.openrouter_model), choice.get("finish_reason")
 
 
 # ------------------------------------------------------------ translation
@@ -108,21 +108,25 @@ def _fit(items: Any, n: int) -> list[str]:
 
 
 async def translate_lines(
-    lines: list[str], title: str, artist: str, attempts: list[dict[str, Any]] | None = None
+    lines: list[str],
+    title: str,
+    artist: str,
+    s: Settings,
+    attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Returns arrays aligned to `lines` (which may include blanks).
 
     `attempts` collects a record of each model call, so it's still there if this raises.
     """
     attempts = [] if attempts is None else attempts
-    if backend() is None:
+    if backend(s) is None:
         raise RuntimeError(unavailable_reason())
 
     idx = [i for i, l in enumerate(lines) if l.strip()]  # only send non-empty lines
     src = [lines[i] for i in idx]
     numbered = "\n".join(f"{k + 1}. {l}" for k, l in enumerate(src))
     prompt = PROMPT.substitute(
-        title=title, artist=artist, target=TARGET, numbered=numbered, n=len(src)
+        title=title, artist=artist, target=s.target_language, numbered=numbered, n=len(src)
     )
 
     data: dict[str, Any] = {}
@@ -131,7 +135,7 @@ async def translate_lines(
         attempts.append(attempt)
         start = time.monotonic()
         try:
-            text, model, attempt["finish_reason"] = await _call_openrouter(prompt)
+            text, model, attempt["finish_reason"] = await _call_openrouter(prompt, s)
         finally:  # a timeout's duration is the clue, so record it on failure too
             attempt["seconds"] = round(time.monotonic() - start, 1)
         attempt["response"] = text[:MAX_DEBUG_CHARS]
@@ -153,7 +157,7 @@ async def translate_lines(
         "language_code": data.get("language_code"),
         "language_name": data.get("language_name"),
         "is_target_language": bool(data.get("is_target_language")),
-        "target_language": TARGET,
+        "target_language": s.target_language,
         "translations": trans,
         "romanized": roman,
         "model": model,

@@ -10,7 +10,6 @@ import asyncio
 import base64
 import binascii
 import json
-import os
 import re
 import secrets
 import socket
@@ -21,53 +20,27 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-PKG_DIR = Path(__file__).resolve().parent  # src/lyrics_app
-PROJECT_DIR = PKG_DIR.parents[1]  # repo root (holds .env and cache/)
-STATIC_DIR = PKG_DIR / "static"
-load_dotenv(PROJECT_DIR / ".env")  # before importing translate, which reads env vars
+from . import config, spotify_api, translate
+from .config import Settings
+from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc, parse_plain
+from .player import MockPlayer, WebApiPlayer
 
-import uvicorn  # noqa: E402
-from fastapi import FastAPI, HTTPException, Request, Response  # noqa: E402
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse  # noqa: E402
-from fastapi.staticfiles import StaticFiles  # noqa: E402
-from pydantic import BaseModel  # noqa: E402
-
-from . import spotify_api, translate  # noqa: E402
-from .lyrics import (  # noqa: E402
-    MOCK_LRC,
-    MOCK_TRANSLATION,
-    fetch_lyrics,
-    fetch_repo,
-    parse_lrc,
-    parse_plain,
-)
-from .player import MockPlayer, WebApiPlayer  # noqa: E402
-
-MOCK = os.getenv("LYRICS_MOCK") == "1"
-HOST = os.getenv("HOST", "127.0.0.1")  # 0.0.0.0 lets other devices on your network connect
-PORT = int(os.getenv("PORT", "5972"))  # LYRC on a phone keypad
-CACHE_DIR = Path(os.getenv("CACHE_DIR", PROJECT_DIR / "cache"))
-PASSWORD = os.getenv("PASSWORD", "")
-PUBLIC_URL = os.getenv("PUBLIC_URL", "").rstrip("/")  # e.g. https://lyrics.fly.dev when hosted
-if PUBLIC_URL and not PASSWORD:
-    raise SystemExit(
-        "Set PASSWORD when PUBLIC_URL is set, or anyone can use your Spotify and API key"
-    )
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-# Spotify accepts plain http only on a loopback IP; anything else needs https
-BASE_URL = PUBLIC_URL or f"http://127.0.0.1:{PORT}"
-REDIRECT_URI = f"{BASE_URL}/spotify/callback"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
 MAX_PREFETCH_RETRIES = 3
 VIEWER_IDLE_S = 60  # prefetch only while a page has polled this recently
 REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
 
-spotify_api.configure(CACHE_DIR)
-player = MockPlayer() if MOCK else WebApiPlayer()
+# set by configure() before the app serves anything
+settings: Settings
+player: MockPlayer | WebApiPlayer
 
 # track_id -> {"track", "lyrics", "translation"}; mirrors cache/*.json
 entries: dict[str, dict[str, Any]] = {}
@@ -84,7 +57,7 @@ DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
 
 def _cache_path(track_id: str) -> Path:
-    return CACHE_DIR / (re.sub(r"[^A-Za-z0-9_.-]", "_", track_id) + ".json")
+    return settings.cache_dir / (re.sub(r"[^A-Za-z0-9_.-]", "_", track_id) + ".json")
 
 
 def _save(track_id: str) -> None:
@@ -101,18 +74,18 @@ async def _translate(track_id: str) -> None:
     if lyr.get("instrumental") or not any(t.strip() for t in texts):
         e["translation"] = {"status": "skipped"}
         return
-    if MOCK:
+    if settings.mock:
         await asyncio.sleep(1.5)  # pretend we're calling the model
         e["translation"] = {"status": "ready", **MOCK_TRANSLATION}
         return
-    if not translate.available():
+    if not translate.available(settings):
         e["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}
         return
     e["translation"] = {"status": "loading"}
     attempts: list[dict[str, Any]] = []
     try:
         result = await translate.translate_lines(
-            texts, e["track"]["name"], e["track"]["artist"], attempts
+            texts, e["track"]["name"], e["track"]["artist"], settings, attempts
         )
         e["translation"] = {"status": "ready", **result}
     except Exception as ex:
@@ -120,7 +93,7 @@ async def _translate(track_id: str) -> None:
             "status": "error",
             "error": f"{type(ex).__name__}: {ex}",
             "debug": {
-                **translate.describe(),
+                **translate.describe(settings),
                 "failed_at": time.time() * 1000,
                 "lines": sum(1 for t in texts if t.strip()),
                 "attempts": attempts,
@@ -139,11 +112,11 @@ async def _process(track_id: str) -> None:
         steps.append(f"{time.monotonic() - start:.1f}s  {text}")
 
     try:
-        if MOCK:
+        if settings.mock:
             await asyncio.sleep(0.4)
             found = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
         else:
-            found = await fetch_lyrics(e["track"], note)
+            found = await fetch_lyrics(e["track"], note, repo=settings.lyrics_repo)
     except Exception as ex:
         e["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
         e["translation"] = {"status": "skipped"}
@@ -177,7 +150,9 @@ def _repo_check_due(track_id: str, e: dict[str, Any]) -> bool:
 async def _recheck_repo(track_id: str) -> None:
     """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
     repo_checked[track_id] = time.time()
-    if found := await fetch_repo(entries[track_id]["track"], lambda _: None):
+    if found := await fetch_repo(
+        entries[track_id]["track"], lambda _: None, repo=settings.lyrics_repo
+    ):
         await _use_lyrics(track_id, found)
 
 
@@ -313,7 +288,7 @@ async def _prefetch_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     task = None
-    if not MOCK and spotify_api.enabled():
+    if not settings.mock and spotify_api.enabled():
         task = asyncio.create_task(_prefetch_loop())
     yield
     if task:
@@ -325,8 +300,8 @@ app = FastAPI(title="Lyrics", lifespan=lifespan)
 
 @app.middleware("http")
 async def require_password(request: Request, call_next):
-    """HTTP basic auth when PASSWORD is set; browsers ask once and remember it."""
-    if PASSWORD and not _password_ok(request.headers.get("authorization", "")):
+    """HTTP basic auth when settings.password is set; browsers ask once and remember it."""
+    if settings.password and not _password_ok(request.headers.get("authorization", "")):
         return Response("Password required", 401, {"WWW-Authenticate": 'Basic realm="Lyrics"'})
     return await call_next(request)
 
@@ -348,7 +323,7 @@ def _password_ok(header: str) -> bool:
         _, _, given = base64.b64decode(encoded, validate=True).decode().partition(":")
     except binascii.Error, UnicodeDecodeError:
         return False
-    return secrets.compare_digest(given.encode(), PASSWORD.encode())  # any username works
+    return secrets.compare_digest(given.encode(), settings.password.encode())  # any username works
 
 
 # ---------------------------------------------------------------- API
@@ -376,7 +351,7 @@ async def get_lyrics(id: str) -> dict[str, Any]:
     if e is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
     _undefer(id)  # the page only asks for the song it's showing
-    if not MOCK and _repo_check_due(id, e):
+    if not settings.mock and _repo_check_due(id, e):
         _start(id, _recheck_repo)
     busy = (job := jobs.get(id)) is not None and not job.done()  # keeps the page polling
     done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE and not busy
@@ -448,7 +423,7 @@ async def seek(body: Seek) -> dict[str, bool]:
 async def spotify_login() -> RedirectResponse:
     if not spotify_api.enabled():
         raise HTTPException(400, "Set SPOTIFY_CLIENT_ID in .env first.")
-    return RedirectResponse(spotify_api.authorize_url(REDIRECT_URI))
+    return RedirectResponse(spotify_api.authorize_url(settings.redirect_uri))
 
 
 @app.get("/spotify/callback")
@@ -456,7 +431,7 @@ async def spotify_callback(code: str = "", state: str = "", error: str = "") -> 
     if error or not code:
         raise HTTPException(400, f"Spotify login failed: {error or 'no code returned'}")
     try:
-        await spotify_api.finish_login(code, state, REDIRECT_URI)
+        await spotify_api.finish_login(code, state, settings.redirect_uri)
     except Exception as ex:
         raise HTTPException(400, f"Spotify login failed: {ex}")
     return HTMLResponse(
@@ -474,25 +449,35 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def main() -> None:
-    url = PUBLIC_URL or f"http://localhost:{PORT}"
-    print(f"\n  Lyrics running at {url}{'  (mock mode)' if MOCK else ''}")
-    if not PUBLIC_URL and HOST not in ("127.0.0.1", "localhost"):
-        print(
-            f"  On your phone (same Wi-Fi): http://{_lan_ip() if HOST == '0.0.0.0' else HOST}:{PORT}"
-        )
-    which = translate.backend()
+    s = config.load()
+    configure(s)
+    url = s.public_url or f"http://localhost:{s.port}"
+    print(f"\n  Lyrics running at {url}{'  (mock mode)' if s.mock else ''}")
+    if not s.public_url and s.host not in ("127.0.0.1", "localhost"):
+        lan = _lan_ip() if s.host == "0.0.0.0" else s.host
+        print(f"  On your phone (same Wi-Fi): http://{lan}:{s.port}")
+    which = translate.backend(s)
     print(f"  Translation: {which or 'off — ' + translate.unavailable_reason()}")
-    if MOCK:
+    if s.mock:
         print("  Prefetch: off (mock mode)\n")
     elif not spotify_api.enabled():
         print("  Spotify: set SPOTIFY_CLIENT_ID in .env, then restart and log in\n")
     elif not spotify_api.logged_in():
-        print(f"  Spotify: log in once at {BASE_URL}/spotify/login\n")
+        print(f"  Spotify: log in once at {s.base_url}/spotify/login\n")
     else:
         print("  Spotify: logged in\n")
-    if os.getenv("NO_BROWSER") != "1":
+    if s.open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=HOST, port=PORT, log_level="warning")
+    uvicorn.run(app, host=s.host, port=s.port, log_level="warning")
+
+
+def configure(s: Settings) -> None:
+    """Apply settings; must run before the app serves requests."""
+    global settings, player
+    settings = s
+    s.cache_dir.mkdir(parents=True, exist_ok=True)
+    spotify_api.configure(s.spotify_client_id, s.cache_dir)
+    player = MockPlayer() if s.mock else WebApiPlayer()
 
 
 def _lan_ip() -> str:
