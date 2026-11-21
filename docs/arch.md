@@ -463,9 +463,6 @@ Ordered roughly by value for effort.
 
 ### Tooling
 
-13. **Align Python versions.** `.python-version` and the Docker image use 3.12 and
-    `pyproject.toml` allows 3.10+. Moving to 3.13 everywhere matches the other
-    repos and keeps local and hosted runs on the same interpreter.
 14. **Run mypy in CI.** The code is mostly annotated already; a `mypy src` step in
     `lint.yml` keeps it that way and pairs well with item 7.
 15. **Pin the deploy action.** `superfly/flyctl-actions/setup-flyctl@master` tracks
