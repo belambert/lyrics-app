@@ -37,18 +37,18 @@ class Line(TypedDict):
     text: str
 
 
-class Found(TypedDict):
-    """Lyrics as a lookup or a paste returns them."""
+class LyricsResult(TypedDict):
+    """A successful lookup, as `lyrics.py` returns it; the pipeline adds the status."""
 
     synced: bool
     instrumental: bool
     lines: list[Line]
-    source: NotRequired[Literal["github", "manual"]]
+    source: NotRequired[Literal["github"]]  # unset for LRCLIB
     source_id: NotRequired[int | None]  # LRCLIB id
 
 
 class Lyrics(TypedDict):
-    """A Found plus a status; only "ready" has the Found fields."""
+    """A track's lyrics stage: a LyricsResult or pasted lyrics when "ready", plus a status."""
 
     status: LyricsStatus
     synced: NotRequired[bool]
@@ -61,7 +61,7 @@ class Lyrics(TypedDict):
 
 
 class TranslationResult(TypedDict):
-    """A finished translation, with lists aligned to the lyrics' lines."""
+    """A finished translation, as `translate.py` returns it; lists align with the lines."""
 
     language_code: str | None
     language_name: str | None

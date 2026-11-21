@@ -16,7 +16,7 @@ from . import spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
-from .models import Entry, Found, Lyrics, NowPlaying, Track, View
+from .models import Entry, Lyrics, LyricsResult, NowPlaying, Track, View
 
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
@@ -208,7 +208,7 @@ class Pipeline:
         def note(text: str) -> None:
             steps.append(f"{time.monotonic() - start:.1f}s  {text}")
 
-        found: Found | None
+        found: LyricsResult | None
         try:
             if self.settings.mock:
                 await asyncio.sleep(0.4)
@@ -232,7 +232,7 @@ class Pipeline:
         if found := await fetch_repo(e["track"], lambda _: None, repo=self.settings.lyrics_repo):
             await self._use_lyrics(track_id, found)
 
-    async def _use_lyrics(self, track_id: str, found: Found) -> None:
+    async def _use_lyrics(self, track_id: str, found: LyricsResult) -> None:
         e = self.cache[track_id]
         e["lyrics"] = {"status": "ready", **found}
         self.cache.save(track_id)

@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from .models import Found, Line, Track, TranslationResult
+from .models import Line, LyricsResult, Track, TranslationResult
 
 Note = Callable[[str], None]
 
@@ -93,7 +93,7 @@ async def _get(
     raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
 
 
-async def _fetch_lrclib(track: Track, note: Note) -> Found | None:
+async def _fetch_lrclib(track: Track, note: Note) -> LyricsResult | None:
     duration_s = track["duration_ms"] / 1000
     async with httpx.AsyncClient(
         timeout=20, headers={"User-Agent": USER_AGENT}, follow_redirects=True
@@ -148,7 +148,7 @@ async def _fetch_lrclib(track: Track, note: Note) -> Found | None:
     }
 
 
-async def fetch_repo(track: Track, note: Note, *, repo: str) -> Found | None:
+async def fetch_repo(track: Track, note: Note, *, repo: str) -> LyricsResult | None:
     """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable."""
     prefix = "spotify:track:"
     if not repo or not track.get("id", "").startswith(prefix):
@@ -172,7 +172,9 @@ async def fetch_repo(track: Track, note: Note, *, repo: str) -> Found | None:
     return {"synced": True, "instrumental": False, "lines": lines, "source": "github"}
 
 
-async def fetch_lyrics(track: Track, note: Note = lambda _: None, *, repo: str) -> Found | None:
+async def fetch_lyrics(
+    track: Track, note: Note = lambda _: None, *, repo: str
+) -> LyricsResult | None:
     """Returns {'synced', 'instrumental', 'lines', ...} or None if not found.
 
     `repo` on GitHub first (skipped if empty), then LRCLIB. Raises if LRCLIB is down, so an
