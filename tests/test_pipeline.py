@@ -10,6 +10,17 @@ from lyrics_app.config import Settings
 from lyrics_app.pipeline import Pipeline
 
 
+def song(tid):
+    return {
+        "id": tid,
+        "name": "Song",
+        "artist": "A",
+        "album": "B",
+        "duration_ms": 1,
+        "artwork_url": None,
+    }
+
+
 @pytest.fixture
 def make(tmp_path):
     """A fresh pipeline, in mock mode unless told otherwise."""
@@ -102,7 +113,7 @@ def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):
     monkeypatch.setattr(pl, "fetch_lyrics", lyrics_found)
     monkeypatch.setattr(pl.translate, "available", lambda _: True)
     monkeypatch.setattr(pl.translate, "translate_lines", slow)
-    pipe.seen[tid] = {"id": tid, "name": "Song", "artist": "A"}
+    pipe.seen[tid] = song(tid)
 
     async def go():
         pipe.ensure(tid)
@@ -120,7 +131,7 @@ def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):
 
 def test_new_song_retries_a_failed_stage(make):
     pipe, tid = make(), "mock:track:1"
-    track = {"id": tid, "name": "Song", "artist": "A"}
+    track = song(tid)
     failed = {"status": "error", "error": "boom"}
     pipe.cache.put(tid, {"track": track, "lyrics": failed, "translation": {"status": "skipped"}})
 
@@ -141,7 +152,7 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
 
     async def play_all():
         for tid in ids:
-            pipe.playing({"track": {"id": tid, "name": "Song", "artist": "A"}, "is_ad": False})
+            pipe.playing({"track": song(tid), "is_ad": False})
             pipe._repo_checked[tid] = time.time()
             pipe.ensure(tid)
             await pipe._tasks[tid]
@@ -173,7 +184,7 @@ def test_tracks_with_a_running_job_are_not_evicted(make, monkeypatch):
 
     async def go():
         for tid in ("a", "b"):
-            pipe.seen[tid] = {"id": tid, "name": "Song", "artist": "A"}
+            pipe.seen[tid] = song(tid)
             pipe.ensure(tid)
         assert set(pipe.cache.ids()) == {"a", "b"}
         for tid in ("a", "b"):
