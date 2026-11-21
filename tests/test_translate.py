@@ -14,7 +14,6 @@ def fake_openrouter(monkeypatch, handler):
         "AsyncClient",
         lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
     )
-    monkeypatch.setattr(translate, "BACKEND", "auto")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test")
 
 
@@ -28,10 +27,11 @@ def upper_casing(req: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"model": body["model"], "choices": [{"message": msg}]})
 
 
-def test_auto_prefers_openrouter(monkeypatch):
-    fake_openrouter(monkeypatch, upper_casing)
-    monkeypatch.setattr(translate, "_claude_path", lambda: "/usr/bin/claude")
-    assert translate.backend() == "openrouter"
+def test_no_key_means_no_backend(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert translate.backend() is None
+    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist"))
 
 
 def test_openrouter_translation_keeps_blank_lines(monkeypatch):

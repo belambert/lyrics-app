@@ -34,7 +34,7 @@ flowchart LR
         PLY["player.py<br/>WebApiPlayer / MockPlayer"]
         SAPI["spotify_api.py<br/>PKCE login, now playing,<br/>seek, queue, shuffle"]
         LYR["lyrics.py<br/>lookup chain, LRC parser"]
-        TR["translate.py<br/>prompt, backends, JSON parsing"]
+        TR["translate.py<br/>prompt, OpenRouter call, JSON parsing"]
         PR["prompts/*.txt"]
     end
 
@@ -48,7 +48,6 @@ flowchart LR
         GH["GitHub raw<br/>belambert/lrc-lyrics"]
         LRC["LRCLIB"]
         OR["OpenRouter"]
-        CC["claude -p<br/>(Claude Code CLI)"]
     end
 
     UI -- "GET /api/now (500 ms)<br/>GET /api/lyrics (1 s until done)<br/>POST refresh / custom / seek" --> SRV
@@ -63,7 +62,6 @@ flowchart LR
     SRV --> TR
     TR --> PR
     TR --> OR
-    TR --> CC
     SRV <--> JSON
 ```
 
@@ -71,7 +69,7 @@ flowchart LR
 |------------------|----------------------------------------------------------------------------------------|
 | `server.py`      | Config, FastAPI app and middleware, in-memory track state, background jobs, prefetch   |
 | `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing, mock data                |
-| `translate.py`   | Backend selection, prompt rendering, model calls, reply validation and retry           |
+| `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
 | `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
 | `static/app.js`  | Polling, clock interpolation, line highlighting, scrolling, offsets, paste and refetch |
@@ -333,7 +331,7 @@ stateDiagram-v2
     deferred --> pending : song starts or page asks
     pending --> loading
     pending --> skipped : instrumental, no text or lyrics failed
-    pending --> disabled : no backend
+    pending --> disabled : no OpenRouter key
     loading --> ready
     loading --> error
     error --> pending : retry
