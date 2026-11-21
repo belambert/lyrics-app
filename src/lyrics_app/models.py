@@ -46,13 +46,13 @@ class LyricsResult(TypedDict):
 
 
 class Lyrics(TypedDict):
-    """A track's lyrics stage: a LyricsResult or pasted lyrics when "ready", plus a status."""
+    """A track's lyrics stage: a LyricsResult plus a status; only "ready" has its fields."""
 
     status: LyricsStatus
     synced: NotRequired[bool]
     instrumental: NotRequired[bool]
     lines: NotRequired[list[Line]]
-    source: NotRequired[Literal["github", "manual"]]
+    source: NotRequired[Literal["github"]]
     source_id: NotRequired[int | None]
     steps: NotRequired[list[str]]  # progress notes while "loading"
     error: NotRequired[str]

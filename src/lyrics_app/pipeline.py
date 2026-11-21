@@ -18,7 +18,7 @@ from . import translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
-from .models import Lyrics, LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
+from .models import LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
 REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
 MAX_TRACKS = 300  # tracks kept in memory; the hosted VM has 256 MB
@@ -72,16 +72,6 @@ class Pipeline:
         self.cache.forget(track_id)
         if track:
             self._see(track)
-
-    def use_custom(self, track: Track, lyrics: Lyrics) -> None:
-        """Replace a track's lyrics with ones the user pasted, and translate those."""
-        track_id = track["id"]
-        tl: TrackLyrics = {"track": track, "lyrics": lyrics, "translation": {"status": "pending"}}
-        self._cancel(track_id)  # drop any lookup or translation still running for the old text
-        self.cache.put(track_id, tl)
-        self.cache.save(track_id)
-        self._start(track_id, self._translate)
-        self._trim()
 
     # ------------------------------------------------------------ job control
 
@@ -241,8 +231,7 @@ class Pipeline:
     def _repo_check_due(self, track_id: str, tl: TrackLyrics) -> bool:
         """Whether a song still lacking synced lyrics should look for a new lrc-lyrics file."""
         lyr = tl["lyrics"]
-        manual = lyr.get("source") == "manual"
-        unsynced = lyr["status"] == "ready" and not lyr.get("synced") and not manual
+        unsynced = lyr["status"] == "ready" and not lyr.get("synced")
         return (unsynced or lyr["status"] == "not_found") and (
             time.time() - self._repo_checked.get(track_id, 0) > REPO_RECHECK_S
         )

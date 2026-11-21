@@ -40,7 +40,7 @@ export function render(entry) {
   if (L.status === "loading") return showMessage("Finding lyrics…", (L.steps || []).slice(-4).join("\n"));
   if (L.status === "not_found") {
     clearLyrics(); S.renderKey = key;
-    return showMessage("No lyrics found for this song", "Try ↻ Refetch later, or use ✎ Paste lyrics to add your own.");
+    return showMessage("No lyrics found for this song", "Try ↻ Refetch later.");
   }
   if (L.status === "error") { S.renderKey = key; return showMessage("Couldn’t load lyrics", L.error); }
   if (L.instrumental) return showMessage("♪ Instrumental ♪");

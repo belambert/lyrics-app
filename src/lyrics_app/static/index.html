@@ -41,23 +41,9 @@
     <label class="toggle"><input id="show-roman" type="checkbox" checked> Romanization</label>
     <label class="toggle" id="autoscroll-toggle" hidden title="These lyrics have no timestamps; scroll them gradually over the length of the song"><input id="auto-scroll" type="checkbox" checked> Auto-scroll</label>
     <div class="actions">
-      <button id="paste" title="Use your own lyrics for this song" aria-label="Paste lyrics">✎<span class="lbl"> Paste lyrics</span></button>
       <button id="refresh" title="Fetch lyrics again (wrong match?)" aria-label="Refetch">↻<span class="lbl"> Refetch</span></button>
     </div>
   </footer>
-
-  <dialog id="paste-dialog">
-    <form method="dialog" id="paste-form">
-      <h2>Paste lyrics</h2>
-      <p>Plain text, or LRC with <code>[01:23.45]</code> timestamps for live highlighting. These replace the current lyrics for this song.</p>
-      <textarea id="paste-text" rows="14" placeholder="Paste lyrics here…" spellcheck="false"></textarea>
-      <div id="paste-error" hidden></div>
-      <div class="dialog-buttons">
-        <button type="button" id="paste-cancel">Cancel</button>
-        <button type="submit" id="paste-save" class="primary">Save</button>
-      </div>
-    </form>
-  </dialog>
 
   <script type="module" src="/static/app.js"></script>
 </body>

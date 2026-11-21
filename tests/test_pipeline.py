@@ -82,17 +82,16 @@ def test_cached_plain_lyrics_pick_up_a_new_repo_file(make, monkeypatch):
     assert e["translation"]["status"] == "disabled"
 
 
-def test_repo_recheck_is_throttled_and_skips_pasted_lyrics(make):
+def test_repo_recheck_is_throttled_and_skips_synced_lyrics(make):
     pipe = make()
     plain = {"track": {}, "lyrics": {"status": "ready", "synced": False}}
-    manual = {"track": {}, "lyrics": {"status": "ready", "synced": False, "source": "manual"}}
     synced = {"track": {}, "lyrics": {"status": "ready", "synced": True}}
     missing = {"track": {}, "lyrics": {"status": "not_found"}}
     pipe._repo_checked["recent"] = time.time()
 
     assert pipe._repo_check_due("a", plain) and pipe._repo_check_due("b", missing)
     assert not pipe._repo_check_due("recent", plain)
-    assert not pipe._repo_check_due("c", manual) and not pipe._repo_check_due("d", synced)
+    assert not pipe._repo_check_due("d", synced)
 
 
 def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):

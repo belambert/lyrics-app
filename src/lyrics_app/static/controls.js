@@ -1,4 +1,4 @@
-// User input: timing offset, toggles, refetch, paste, seeking by click and manual scroll.
+// User input: timing offset, toggles, refetch, seeking by click and manual scroll.
 
 import { $, MANUAL_SCROLL_MS, OFFSET_STEP_MS, S, store } from "./state.js";
 import { autoScroll, clearLyrics, linesEl, scrollToActive, scroller, showMessage, syncOffsetUI, tick } from "./render.js";
@@ -19,12 +19,8 @@ $("offset-label").addEventListener("click", (e) => {
   setOffset(0);
 });
 
-// Paste your own lyrics for the current song
-const pasteDialog = $("paste-dialog"), pasteText = $("paste-text"), pasteError = $("paste-error");
-
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type === "range") return;
-  if (e.target.tagName === "TEXTAREA" || pasteDialog.open) return; // typing lyrics, not shortcuts
   if (e.key === "[") setOffset(S.offset - OFFSET_STEP_MS);
   if (e.key === "]") setOffset(S.offset + OFFSET_STEP_MS);
   if (e.key === "t") $("show-trans").click();
@@ -49,40 +45,6 @@ $("refresh").addEventListener("click", async () => {
   await fetch(`/api/lyrics/refresh?id=${encodeURIComponent(id)}`, { method: "POST" });
   clearLyrics();
   showMessage("Finding lyrics…");
-  loadLyrics(id);
-});
-
-$("paste").addEventListener("click", () => {
-  if (!S.trackId) return;
-  pasteText.value = "";
-  pasteError.hidden = true;
-  pasteDialog.showModal();
-  pasteText.focus();
-});
-$("paste-cancel").addEventListener("click", () => pasteDialog.close());
-
-$("paste-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const id = S.trackId, save = $("paste-save");
-  if (!id) return;
-  save.disabled = true;
-  try {
-    const r = await fetch(`/api/lyrics/custom?id=${encodeURIComponent(id)}`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: pasteText.value }),
-    });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `HTTP ${r.status}`);
-  } catch (err) {
-    pasteError.textContent = `Couldn’t save: ${err.message}`;
-    pasteError.hidden = false;
-    save.disabled = false;
-    return;
-  }
-  save.disabled = false;
-  pasteDialog.close();
-  if (id !== S.trackId) return; // song changed while saving
-  clearLyrics();
-  showMessage("Loading lyrics…");
   loadLyrics(id);
 });
 

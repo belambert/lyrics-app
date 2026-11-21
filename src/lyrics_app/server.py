@@ -10,7 +10,6 @@ import asyncio
 import base64
 import binascii
 import json
-import re
 import secrets
 import socket
 import threading
@@ -34,8 +33,7 @@ from pydantic import BaseModel
 from . import config, spotify_api, translate
 from .cache import LyricsCache
 from .config import USER_AGENT, Settings
-from .lyrics import parse_lrc, parse_plain
-from .models import Lyrics, TrackLyricsView
+from .models import TrackLyricsView
 from .pipeline import Pipeline
 from .player import MockPlayer, Player, WebApiPlayer
 
@@ -155,33 +153,6 @@ async def lyrics_events(
 async def refresh(id: str) -> dict[str, bool]:
     """Forget the cached result for a track and fetch again (e.g. wrong match)."""
     pipeline.refetch(id)
-    return {"ok": True}
-
-
-class CustomLyrics(BaseModel):
-    text: str
-
-
-@app.post("/api/lyrics/custom")
-async def set_custom_lyrics(id: str, body: CustomLyrics) -> dict[str, bool]:
-    """Use lyrics the user pasted for a track (plain text, or LRC with [mm:ss.xx] stamps)."""
-    if not (track := pipeline.track(id)):
-        raise HTTPException(404, "Unknown track; it must be playing first.")
-    text = re.sub(r"\n{3,}", "\n\n", body.text.replace("\r\n", "\n").replace("\r", "\n")).strip()
-    if not text:
-        raise HTTPException(400, "Paste some lyrics first.")
-    lines = parse_lrc(text)
-    synced = len(lines) >= 2
-    if not synced:
-        lines = parse_plain(text)
-    lyrics: Lyrics = {
-        "status": "ready",
-        "synced": synced,
-        "instrumental": False,
-        "lines": lines,
-        "source": "manual",
-    }
-    pipeline.use_custom(track, lyrics)
     return {"ok": True}
 
 
