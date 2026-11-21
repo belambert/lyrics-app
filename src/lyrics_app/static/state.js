@@ -21,7 +21,8 @@ export const S = {
   active: -2,
   offset: 0,
   renderKey: null,
-  lyricsTimer: null,
+  lyricsStream: null, // EventSource for the current track's lyrics status
+  lyricsTimer: null,  // fallback fetch after the stream fails
   userScrollUntil: 0,
   needsRecenter: false,
   autoY: null,      // exact scroll position while auto-scrolling unsynced lyrics

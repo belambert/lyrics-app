@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 from dataclasses import replace
 
@@ -103,6 +104,45 @@ def test_pasted_lyrics_replace_the_lookup_until_refetched(client):
 
     client.post("/api/lyrics/refresh", params=params)
     assert client.get("/api/lyrics", params=params).json()["lyrics"]["status"] == "loading"
+
+
+def events(client, id, **kw):
+    """The entries a lyrics event stream sends, until the server ends it."""
+    with client.stream("GET", "/api/lyrics/events", params={"id": id}, **kw) as r:
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("text/event-stream")
+        return [json.loads(l[5:]) for l in r.iter_lines() if l.startswith("data:")]
+
+
+def test_lyrics_events_stream_changes_until_done(client):
+    client.get("/api/now")
+    sent = events(client, "mock:track:1")
+    assert sent[0]["lyrics"]["status"] == "loading" and not sent[0]["done"]
+    assert sent[-1]["done"] and sent[-1]["translation"]["status"] == "ready"
+    assert not any(e["done"] for e in sent[:-1])
+    assert len({json.dumps(e) for e in sent}) == len(sent)  # only changes are sent
+
+    # already done: one event, then the stream ends
+    assert [e["done"] for e in events(client, "mock:track:1")] == [True]
+
+
+def test_lyrics_events_unknown_track_is_404(client):
+    assert client.get("/api/lyrics/events", params={"id": "nope"}).status_code == 404
+
+
+def test_lyrics_events_need_the_password(client, monkeypatch):
+    client.get("/api/now")
+    use(monkeypatch, password="hunter2")
+    assert client.get("/api/lyrics/events", params={"id": "mock:track:1"}).status_code == 401
+    assert events(client, "mock:track:1", auth=("any", "hunter2"))[-1]["done"]
+
+
+@pytest.mark.parametrize("name, value", [("EVENTS_MAX_S", 0), ("stopping", True)])
+def test_lyrics_events_end_on_time_limit_or_shutdown(client, monkeypatch, name, value):
+    client.get("/api/now")
+    client.post("/api/lyrics/refresh", params={"id": "mock:track:1"})
+    monkeypatch.setattr(server, name, value)
+    assert events(client, "mock:track:1") == []
 
 
 def test_services_share_one_http_client(client):

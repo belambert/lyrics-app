@@ -8,7 +8,6 @@ export const linesEl = $("lines");
 export const autoScroll = $("auto-scroll"); // only shown for lyrics without timestamps
 
 export function clearLyrics() {
-  clearTimeout(S.lyricsTimer);
   linesEl.replaceChildren();
   S.lines = []; S.lineEls = []; S.synced = false; S.active = -2; S.renderKey = null;
   S.progressOffset = 0; S.adoptScroll = false;

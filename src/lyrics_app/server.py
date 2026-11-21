@@ -9,21 +9,25 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import json
 import re
 import secrets
 import socket
 import threading
 import time
 import webbrowser
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from types import FrameType
+from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -37,11 +41,14 @@ from .player import MockPlayer, Player, WebApiPlayer
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+EVENTS_CHECK_S = 0.25  # how often a lyrics stream looks for changes; in memory, so cheap
+EVENTS_MAX_S = 600  # end a stream that's been open this long; the page reconnects
 
 # set by configure() before the app starts
 settings: Settings
 player: Player
 pipeline: Pipeline  # set by lifespan() as the app starts
+stopping = False  # the server is shutting down
 
 
 @asynccontextmanager
@@ -123,9 +130,31 @@ async def now() -> dict[str, Any]:
 
 @app.get("/api/lyrics")
 async def get_lyrics(id: str) -> TrackLyricsView:
+    return await _view(id)
+
+
+async def _view(id: str) -> TrackLyricsView:
+    # async, so FastAPI runs it as a dependency on the event loop, where jobs can start
     if (view := pipeline.view(id)) is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
     return view
+
+
+@app.get("/api/lyrics/events", response_class=EventSourceResponse)
+async def lyrics_events(
+    id: str, request: Request, first: Annotated[TrackLyricsView, Depends(_view)]
+) -> AsyncIterator[TrackLyricsView]:
+    """Server-sent events: the track's entry now and each time it changes, until it's done."""
+    view: TrackLyricsView | None = first
+    last, end = "", time.monotonic() + EVENTS_MAX_S
+    while view and not stopping and time.monotonic() < end and not await request.is_disconnected():
+        if (data := json.dumps(view)) != last:
+            last = data
+            yield view
+            if view["done"]:
+                return
+        await asyncio.sleep(EVENTS_CHECK_S)
+        view = pipeline.view(id)
 
 
 @app.post("/api/lyrics/refresh")
@@ -224,7 +253,15 @@ def main() -> None:
         print("  Spotify: logged in\n")
     if s.open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=s.host, port=s.port, log_level="warning")
+    _Server(uvicorn.Config(app, host=s.host, port=s.port, log_level="warning")).run()
+
+
+class _Server(uvicorn.Server):
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        """End the lyrics event streams too: shutdown waits for open responses to finish."""
+        global stopping
+        stopping = True
+        super().handle_exit(sig, frame)
 
 
 def configure(s: Settings) -> None:

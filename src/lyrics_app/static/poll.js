@@ -78,6 +78,7 @@ function handleNow(info) {
 
 function idle(title, detail) {
   keepAwake(false);
+  stopLyrics();
   if (S.trackId !== null || !linesEl.childElementCount) {
     S.trackId = null;
     clearLyrics();
@@ -110,8 +111,31 @@ function newTrack(t) {
   loadLyrics(t.id);
 }
 
-export async function loadLyrics(id) {
+// The server pushes the entry each time it changes and ends the stream once it's done
+export function loadLyrics(id) {
+  stopLyrics();
+  const es = S.lyricsStream = new EventSource(`/api/lyrics/events?id=${encodeURIComponent(id)}`);
+  es.onmessage = (e) => {
+    if (id !== S.trackId) return stopLyrics(); // song changed
+    const entry = JSON.parse(e.data);
+    if (entry.done) es.close(); // before the server hangs up, which would make it reconnect
+    render(entry);
+  };
+  // dropped or refused (404, timed out, a proxy that buffers streams): fetch once,
+  // so the page still updates every second even if streams never work, then try again
+  es.onerror = () => {
+    es.close();
+    S.lyricsTimer = setTimeout(() => fetchLyrics(id), 1000);
+  };
+}
+
+function stopLyrics() {
   clearTimeout(S.lyricsTimer);
+  S.lyricsStream?.close();
+  S.lyricsStream = null;
+}
+
+async function fetchLyrics(id) {
   let entry = null;
   try {
     const r = await fetch(`/api/lyrics?id=${encodeURIComponent(id)}`);
@@ -119,5 +143,5 @@ export async function loadLyrics(id) {
   } catch {}
   if (id !== S.trackId) return; // song changed while we were waiting
   if (entry) render(entry);
-  if (!entry || !entry.done) S.lyricsTimer = setTimeout(() => loadLyrics(id), 1000);
+  if (!entry?.done) loadLyrics(id);
 }
