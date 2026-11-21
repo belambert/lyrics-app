@@ -67,7 +67,7 @@ class Pipeline:
 
     def refetch(self, track_id: str) -> None:
         """Forget a track's result so the next view looks it up again (e.g. a wrong match)."""
-        track = self.track(track_id)
+        track = self.seen.get(track_id) or self.track(track_id)  # playback's is freshest
         self._cancel(track_id)  # else the fresh lookup can't start and the song hangs
         self.cache.forget(track_id)
         if track:
