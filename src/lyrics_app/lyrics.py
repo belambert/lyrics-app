@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from .models import Found, Line, Track, TranslationResult
+
 Note = Callable[[str], None]
 
 LRCLIB = "https://lrclib.net/api"
@@ -22,10 +24,10 @@ _WORD_TS = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")  # enhanced-LRC word
 _OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.I)
 
 
-def parse_lrc(text: str) -> list[dict[str, Any]]:
+def parse_lrc(text: str) -> list[Line]:
     """'[01:02.50] some words' -> [{'t': 62500, 'text': 'some words'}], sorted by time."""
     offset = 0
-    lines: list[dict[str, Any]] = []
+    stamped: list[tuple[int, str]] = []
     for raw in text.splitlines():
         raw = raw.strip()
         if m := _OFFSET.match(raw):
@@ -39,15 +41,13 @@ def parse_lrc(text: str) -> list[dict[str, Any]]:
         if not stamps:
             continue  # metadata tags like [ar:...] or junk
         words = _WORD_TS.sub("", raw[pos:]).strip()
-        lines.extend({"t": t, "text": words} for t in stamps)
-    lines.sort(key=lambda l: l["t"])
-    if offset:  # LRC spec: positive offset means lyrics should appear sooner
-        for l in lines:
-            l["t"] = max(0, l["t"] - offset)
-    return lines
+        stamped.extend((t, words) for t in stamps)
+    stamped.sort(key=lambda s: s[0])
+    # LRC spec: a positive offset means lyrics should appear sooner
+    return [{"t": max(0, t - offset), "text": words} for t, words in stamped]
 
 
-def parse_plain(text: str) -> list[dict[str, Any]]:
+def parse_plain(text: str) -> list[Line]:
     return [{"t": None, "text": l.strip()} for l in text.splitlines()]
 
 
@@ -93,7 +93,7 @@ async def _get(
     raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
 
 
-async def _fetch_lrclib(track: dict[str, Any], note: Note) -> dict[str, Any] | None:
+async def _fetch_lrclib(track: Track, note: Note) -> Found | None:
     duration_s = track["duration_ms"] / 1000
     async with httpx.AsyncClient(
         timeout=20, headers={"User-Agent": USER_AGENT}, follow_redirects=True
@@ -148,7 +148,7 @@ async def _fetch_lrclib(track: dict[str, Any], note: Note) -> dict[str, Any] | N
     }
 
 
-async def fetch_repo(track: dict[str, Any], note: Note, *, repo: str) -> dict[str, Any] | None:
+async def fetch_repo(track: Track, note: Note, *, repo: str) -> Found | None:
     """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable."""
     prefix = "spotify:track:"
     if not repo or not track.get("id", "").startswith(prefix):
@@ -172,9 +172,7 @@ async def fetch_repo(track: dict[str, Any], note: Note, *, repo: str) -> dict[st
     return {"synced": True, "instrumental": False, "lines": lines, "source": "github"}
 
 
-async def fetch_lyrics(
-    track: dict[str, Any], note: Note = lambda _: None, *, repo: str
-) -> dict[str, Any] | None:
+async def fetch_lyrics(track: Track, note: Note = lambda _: None, *, repo: str) -> Found | None:
     """Returns {'synced', 'instrumental', 'lines', ...} or None if not found.
 
     `repo` on GitHub first (skipped if empty), then LRCLIB. Raises if LRCLIB is down, so an
@@ -201,7 +199,7 @@ MOCK_LRC = """\
 [00:51.00]
 """
 
-MOCK_TRANSLATION = {
+MOCK_TRANSLATION: TranslationResult = {
     "language_code": "es",
     "language_name": "Spanish",
     "is_target_language": False,

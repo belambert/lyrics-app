@@ -16,6 +16,7 @@ from . import spotify_api, translate
 from .cache import LyricsCache
 from .config import Settings
 from .lyrics import MOCK_LRC, MOCK_TRANSLATION, fetch_lyrics, fetch_repo, parse_lrc
+from .models import Entry, Found, Lyrics, NowPlaying, Track, View
 
 PREFETCH_EVERY_S = 10
 RETRY_FAILED_AFTER_S = 60  # how long a failed prefetch waits before trying again
@@ -25,7 +26,6 @@ REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new l
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
 
-Entry = dict[str, Any]
 Stage = Callable[[str], Coroutine[Any, Any, None]]
 
 
@@ -33,7 +33,7 @@ class Pipeline:
     def __init__(self, cache: LyricsCache, settings: Settings) -> None:
         self.cache = cache
         self.settings = settings
-        self.seen: dict[str, dict[str, Any]] = {}  # track metadata from playback and the queue
+        self.seen: dict[str, Track] = {}  # track metadata from playback and the queue
         self.deferred: set[str] = set()  # prefetched while shuffling: translate once it plays
         self.current_id: str | None = None  # track last seen playing, to notice a new one
         self.upcoming_id: str | None = None  # next track in the queue, set by the prefetch loop
@@ -44,7 +44,7 @@ class Pipeline:
 
     # ------------------------------------------------------------ for the routes
 
-    def view(self, track_id: str) -> Entry | None:
+    def view(self, track_id: str) -> View | None:
         """What a page showing this track gets: its entry, and whether it's done changing."""
         e = self.ensure(track_id)
         if e is None:
@@ -55,7 +55,7 @@ class Pipeline:
         stages_done = e["lyrics"]["status"] in DONE and e["translation"]["status"] in DONE
         return {**e, "done": stages_done and not self._busy(track_id)}
 
-    def playing(self, info: dict[str, Any]) -> None:
+    def playing(self, info: NowPlaying) -> None:
         """Note what's playing; a song that just started gets another go at a failed stage."""
         self.last_viewed = time.time()
         t = info.get("track")
@@ -83,9 +83,10 @@ class Pipeline:
             return "ready"
         return None
 
-    def track(self, track_id: str) -> dict[str, Any] | None:
+    def track(self, track_id: str) -> Track | None:
         """Metadata for a track that's been playing or queued; None if never seen."""
-        return (self.cache.get(track_id) or {}).get("track") or self.seen.get(track_id)
+        e = self.cache.get(track_id)
+        return e["track"] if e else self.seen.get(track_id)
 
     def refetch(self, track_id: str) -> None:
         """Forget a track's result so the next view looks it up again (e.g. a wrong match)."""
@@ -95,9 +96,10 @@ class Pipeline:
         if track:
             self.seen[track_id] = track
 
-    def use_custom(self, track_id: str, lyrics: dict[str, Any]) -> None:
+    def use_custom(self, track: Track, lyrics: Lyrics) -> None:
         """Replace a track's lyrics with ones the user pasted, and translate those."""
-        e = {"track": self.track(track_id), "lyrics": lyrics, "translation": {"status": "pending"}}
+        track_id = track["id"]
+        e: Entry = {"track": track, "lyrics": lyrics, "translation": {"status": "pending"}}
         self._cancel(track_id)  # drop any lookup or translation still running for the old text
         self.cache.put(track_id, e)
         self.cache.save(track_id)
@@ -206,6 +208,7 @@ class Pipeline:
         def note(text: str) -> None:
             steps.append(f"{time.monotonic() - start:.1f}s  {text}")
 
+        found: Found | None
         try:
             if self.settings.mock:
                 await asyncio.sleep(0.4)
@@ -229,7 +232,7 @@ class Pipeline:
         if found := await fetch_repo(e["track"], lambda _: None, repo=self.settings.lyrics_repo):
             await self._use_lyrics(track_id, found)
 
-    async def _use_lyrics(self, track_id: str, found: dict[str, Any]) -> None:
+    async def _use_lyrics(self, track_id: str, found: Found) -> None:
         e = self.cache[track_id]
         e["lyrics"] = {"status": "ready", **found}
         self.cache.save(track_id)

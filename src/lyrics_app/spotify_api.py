@@ -18,6 +18,8 @@ from urllib.parse import urlencode
 
 import httpx
 
+from .models import NowPlaying, Track
+
 SCOPES = "user-read-playback-state user-read-currently-playing user-modify-playback-state"
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
@@ -125,7 +127,7 @@ class RateLimited(Exception):
         self.retry_after = retry_after
 
 
-async def now_playing() -> dict[str, Any] | None:
+async def now_playing() -> NowPlaying | None:
     """What's playing on any of your devices, shaped like player.py's results. None if logged out."""
     started = time.time()
     r = await _call("GET", "/currently-playing")
@@ -164,7 +166,7 @@ async def seek(position_ms: int) -> None:
     r.raise_for_status()
 
 
-async def next_track() -> dict[str, Any] | None:
+async def next_track() -> Track | None:
     """The track that will play next, shaped like player.py's track dicts."""
     try:
         r = await _call("GET", "/queue")
@@ -204,7 +206,7 @@ async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
     return r
 
 
-def _track(t: dict[str, Any]) -> dict[str, Any]:
+def _track(t: dict[str, Any]) -> Track:
     images = t["album"].get("images") or []
     return {
         "id": t["uri"],

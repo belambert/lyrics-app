@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from .config import Settings
+from .models import TranslationResult
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_DEBUG_CHARS = 4000  # of each raw model reply kept for the debugging panel
@@ -113,7 +114,7 @@ async def translate_lines(
     artist: str,
     s: Settings,
     attempts: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
+) -> TranslationResult:
     """Returns arrays aligned to `lines` (which may include blanks).
 
     `attempts` collects a record of each model call, so it's still there if this raises.
