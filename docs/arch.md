@@ -204,7 +204,8 @@ classDiagram
 `/api/now` adds `next_status` and `server_time` to `NowPlaying`; `/api/lyrics`
 returns a `TrackLyricsView`: a `TrackLyrics` plus `done`. A `TrackLyrics` is also
 exactly what's written to `cache/<track id>.json`, but only once its lyrics are
-`ready`.
+`ready`. Files are written to a temporary file and renamed into place, and one
+that can't be parsed counts as a cache miss and is deleted.
 
 ### Server State
 
@@ -479,11 +480,6 @@ Ordered roughly by value for effort.
 
 ### Correctness and Robustness
 
-1. **Write the cache atomically.** `LyricsCache.save` writes JSON in place. A crash
-   or a full volume mid-write leaves a truncated file, and `LyricsCache.load` then
-   raises on `json.loads` for that track on every poll until someone deletes it.
-   Write to a temporary file and `os.replace` it, and treat an unreadable file as a
-   cache miss.
 2. **Serialize token refreshes.** Concurrent requests (the page poll and the
    prefetch loop) can both see an expiring token and refresh twice. An
    `asyncio.Lock` around `_access_token`'s refresh avoids this and the brief window
