@@ -411,7 +411,7 @@ flowchart LR
 
 ## Testing
 
-There are 31 pytest tests. `tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
+`tests/conftest.py` sets `LYRICS_MOCK=1` and a temporary
 `CACHE_DIR` before anything imports `server.py`. Server tests use FastAPI's
 `TestClient` against the mock player; lyrics tests swap `httpx.AsyncClient` for one
 with an `httpx.MockTransport`. The front end has no tests.
