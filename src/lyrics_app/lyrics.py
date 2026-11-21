@@ -1,7 +1,6 @@
 """Fetches time-synced lyrics from LRCLIB (https://lrclib.net) and parses LRC.
 
-Checks a GitHub repo of our own LRC files first, and falls back to plain lyrics
-from lyrics.ovh when LRCLIB doesn't have the song.
+Checks a GitHub repo of our own LRC files first.
 """
 
 from __future__ import annotations
@@ -11,14 +10,12 @@ import os
 import re
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote
 
 import httpx
 
 Note = Callable[[str], None]
 
 LRCLIB = "https://lrclib.net/api"
-LYRICS_OVH = "https://api.lyrics.ovh/v1"
 USER_AGENT = "lyrics-app/0.1 (personal project)"
 LYRICS_REPO = os.getenv("LYRICS_REPO", "belambert/lrc-lyrics")  # empty turns it off
 
@@ -177,60 +174,14 @@ async def fetch_repo(track: dict[str, Any], note: Note) -> dict[str, Any] | None
     return {"synced": True, "instrumental": False, "lines": lines, "source": "github"}
 
 
-def _clean_ovh(text: str) -> str:
-    """lyrics.ovh sometimes starts with a 'Paroles de la chanson X par Y' line and uses CRLF."""
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")
-    if lines and lines[0].lower().startswith("paroles de la chanson"):
-        lines = lines[1:]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-
-
-async def _fetch_ovh(track: dict[str, Any]) -> dict[str, Any] | None:
-    """Plain (unsynced) lyrics from lyrics.ovh; None if missing or the service is unreachable."""
-    title = _clean_title(track["name"])
-    try:
-        async with httpx.AsyncClient(
-            timeout=15, headers={"User-Agent": USER_AGENT}, follow_redirects=True
-        ) as client:
-            r = await client.get(
-                f"{LYRICS_OVH}/{quote(track['artist'], safe='')}/{quote(title, safe='')}"
-            )
-        text = _clean_ovh(r.json().get("lyrics") or "") if r.status_code == 200 else ""
-    except (httpx.HTTPError, ValueError):
-        return None
-    if not text:
-        return None
-    return {
-        "synced": False,
-        "instrumental": False,
-        "lines": parse_plain(text),
-        "source": "lyrics.ovh",
-    }
-
-
 async def fetch_lyrics(track: dict[str, Any], note: Note = lambda _: None) -> dict[str, Any] | None:
     """Returns {'synced', 'instrumental', 'lines', ...} or None if not found.
 
-    LYRICS_REPO on GitHub first, then LRCLIB (both time-synced); lyrics.ovh as a
-    plain-text fallback when LRCLIB has nothing or is down. If LRCLIB errored and
-    the fallback finds nothing too, the LRCLIB error is raised so an outage isn't
-    reported as 'not found'. `note` is called with a short description as each
-    step starts.
+    LYRICS_REPO on GitHub first, then LRCLIB. Raises if LRCLIB is down, so an
+    outage isn't reported as 'not found'. `note` is called with a short
+    description as each step starts.
     """
-    if found := await fetch_repo(track, note):
-        return found
-    lrclib_error: Exception | None = None
-    try:
-        if found := await _fetch_lrclib(track, note):
-            return found
-    except RuntimeError as ex:  # LRCLIB still failing after its retries
-        lrclib_error = ex
-    note("Trying lyrics.ovh (plain lyrics only)")
-    if found := await _fetch_ovh(track):
-        return found
-    if lrclib_error:
-        raise lrclib_error
-    return None
+    return await fetch_repo(track, note) or await _fetch_lrclib(track, note)
 
 
 # Original placeholder lyrics for the mock player (LYRICS_MOCK=1).

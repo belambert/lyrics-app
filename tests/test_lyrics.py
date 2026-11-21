@@ -1,6 +1,7 @@
 import asyncio
 
 import httpx
+import pytest
 
 from lyrics_app import lyrics
 from lyrics_app.lyrics import parse_lrc, parse_plain
@@ -31,7 +32,6 @@ def test_lookup_reports_each_step(monkeypatch):
         "LRCLIB is busy (HTTP 503), retrying in 2s",
         "Searching LRCLIB by title and artist",
         "Searching LRCLIB by keywords",
-        "Trying lyrics.ovh (plain lyrics only)",
     ]
 
 
@@ -126,3 +126,20 @@ def test_parse_plain_keeps_blank_lines():
         {"t": None, "text": ""},
         {"t": None, "text": "two"},
     ]
+
+
+def test_lrclib_outage_raises(monkeypatch):
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(503) if req.url.host == "lrclib.net" else httpx.Response(404)
+
+    async def no_sleep(_: float) -> None:
+        pass
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        lyrics.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+    )
+    monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
+    track = {"name": "Song", "artist": "Artist", "album": "Album", "duration_ms": 180000}
+    with pytest.raises(RuntimeError, match="LRCLIB unavailable"):
+        asyncio.run(lyrics.fetch_lyrics(track))

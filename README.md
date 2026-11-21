@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
 - **Now playing:** the Spotify Web API, so it follows whatever's playing on any of your devices: phone, speaker or desktop app. It needs a one-time login (see below).
-- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. If LRCLIB doesn't have a song (or is down), it falls back to plain, non-synced lyrics from [lyrics.ovh](https://lyrics.ovh). A song with only plain lyrics, or none, checks lrc-lyrics again when you open it (at most every 10 minutes), so a newly added file shows up without ↻ Refetch.
+- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. A song with only plain lyrics, or none, checks lrc-lyrics again when you open it (at most every 10 minutes), so a newly added file shows up without ↻ Refetch.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default) or your Claude Code login. Results are cached in `cache/`, so replays are free.
 
 ## Setup
@@ -116,7 +116,7 @@ All code lives in the `src/lyrics_app/` package:
 | File | What it does |
 |---|---|
 | `player.py` | Now playing and seek through the Web API, plus the mock player |
-| `lyrics.py` | lrc-lyrics lookup by Spotify ID, LRCLIB lookup (exact match, then fuzzy search), lyrics.ovh fallback, and the LRC parser |
+| `lyrics.py` | lrc-lyrics lookup by Spotify ID, LRCLIB lookup (exact match, then fuzzy search), and the LRC parser |
 | `translate.py` | Translates the whole song in one model call, keeping lines 1:1 |
 | `prompts/` | The translation prompts, as text files with `$placeholders` |
 | `spotify_api.py` | Spotify Web API login, now playing on any device, seek, and the next queued track |
