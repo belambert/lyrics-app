@@ -95,30 +95,7 @@ Until the secret exists, the deploy step is skipped. App secrets like `PASSWORD`
     uv run pytest
     uv run black src tests && uv run isort src tests
 
-Tests run in mock mode, so they don't need Spotify, a translation backend or a `.env`. GitHub Actions runs the same lint and tests on pull requests and pushes to `main`.
-
-## How it works
-
-```
-Spotify Web API --> server.py --lrc-lyrics, LRCLIB--> synced lyrics (LRC)
-                        |------LLM-------> translations (cached)
-browser <--- polls /api/now every 500ms, counts time between polls,
-             highlights the line whose timestamp has passed
-```
-
-All code lives in the `src/lyrics_app/` package:
-
-| File | What it does |
-|---|---|
-| `player.py` | Now playing and seek through the Web API, plus the mock player |
-| `lyrics.py` | lrc-lyrics lookup by Spotify ID, LRCLIB lookup (exact match, then fuzzy search), and the LRC parser |
-| `translate.py` | Translates the whole song in one model call, keeping lines 1:1 |
-| `prompts/` | The translation prompts, as text files with `$placeholders` |
-| `spotify_api.py` | Spotify Web API login, now playing on any device, seek, and the next queued track |
-| `server.py` | FastAPI app, background jobs and the JSON cache; `main()` is the `lyrics` command |
-| `static/` | The UI: plain HTML, CSS and JS, no build step |
-
-`.env` and `cache/` stay at the project root. [docs/arch.md](docs/arch.md) covers the architecture in more depth, with diagrams and suggested improvements.
+Tests run in mock mode, so they don't need Spotify, a translation backend or a `.env`. GitHub Actions runs the same lint and tests on pull requests and pushes to `main`. [docs/arch.md](docs/arch.md) covers the architecture, with diagrams and suggested improvements.
 
 ## Settings (`.env`)
 
@@ -135,16 +112,5 @@ All code lives in the `src/lyrics_app/` package:
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
 | `LYRICS_REPO` | `belambert/lrc-lyrics` | GitHub repo checked first for `lyrics/<spotify track id>.lrc`; set it empty to skip |
-
-## To do
-
-Lyrics:
-
-- [ ] Make time-synced lyrics for songs that only have plain lyrics or none: transcribe the audio with ASR, align the words to get line timings, then upload the result to LRCLIB (results go to lrc-lyrics until then)
-
-On the phone:
-
-- [ ] Web app manifest so it can be added to the home screen (check that iPhones remember the password there)
-- [ ] Tailscale as a private alternative to opening the server to the whole Wi-Fi
 
 Lyrics are copyrighted, so keep this for personal use.
