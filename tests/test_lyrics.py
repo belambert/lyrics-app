@@ -70,8 +70,8 @@ def test_repo_hit_skips_lrclib(monkeypatch):
     hosts = _mock_http(monkeypatch, lambda _: httpx.Response(200, text=lrc))
     steps: list[str] = []
 
-    found = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO))
-    assert found == {
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO))
+    assert result == {
         "synced": True,
         "instrumental": False,
         "lines": [{"t": 2000, "text": "from github"}],
@@ -84,8 +84,8 @@ def test_repo_hit_skips_lrclib(monkeypatch):
 def test_repo_miss_falls_back_to_lrclib(monkeypatch):
     hosts = _mock_http(monkeypatch, lambda _: httpx.Response(404))
 
-    found = asyncio.run(lyrics.fetch_lyrics(TRACK, repo=REPO))
-    assert found and found["lines"] == [{"t": 1000, "text": "from lrclib"}]
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, repo=REPO))
+    assert result and result["lines"] == [{"t": 1000, "text": "from lrclib"}]
     assert hosts == ["raw.githubusercontent.com", "lrclib.net"]
 
 
@@ -96,8 +96,8 @@ def test_repo_error_falls_back_to_lrclib(monkeypatch):
     _mock_http(monkeypatch, fail)
     steps: list[str] = []
 
-    found = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO))
-    assert found and found["source_id"] == 7
+    result = asyncio.run(lyrics.fetch_lyrics(TRACK, steps.append, repo=REPO))
+    assert result and result["source_id"] == 7
     assert steps[1] == "GitHub unreachable (ConnectError), skipping"
 
 

@@ -175,7 +175,7 @@ async def fetch_repo(track: Track, note: Note, *, repo: str) -> LyricsResult | N
 async def fetch_lyrics(
     track: Track, note: Note = lambda _: None, *, repo: str
 ) -> LyricsResult | None:
-    """Returns {'synced', 'instrumental', 'lines', ...} or None if not found.
+    """The track's lyrics, or None if not found.
 
     `repo` on GitHub first (skipped if empty), then LRCLIB. Raises if LRCLIB is down, so an
     outage isn't reported as 'not found'. `note` is called with a short

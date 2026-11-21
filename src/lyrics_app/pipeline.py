@@ -208,33 +208,33 @@ class Pipeline:
         def note(text: str) -> None:
             steps.append(f"{time.monotonic() - start:.1f}s  {text}")
 
-        found: LyricsResult | None
+        result: LyricsResult | None
         try:
             if self.settings.mock:
                 await asyncio.sleep(0.4)
-                found = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
+                result = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
             else:
-                found = await fetch_lyrics(tl["track"], note, repo=self.settings.lyrics_repo)
+                result = await fetch_lyrics(tl["track"], note, repo=self.settings.lyrics_repo)
         except Exception as ex:
             tl["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
             tl["translation"] = {"status": "skipped"}
             return
-        if not found:
+        if not result:
             tl["lyrics"] = {"status": "not_found"}
             tl["translation"] = {"status": "skipped"}
             return
-        await self._use_lyrics(track_id, found)
+        await self._use_lyrics(track_id, result)
 
     async def _recheck_repo(self, track_id: str) -> None:
         """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
         self._repo_checked[track_id] = time.time()
         tl = self.cache[track_id]
-        if found := await fetch_repo(tl["track"], lambda _: None, repo=self.settings.lyrics_repo):
-            await self._use_lyrics(track_id, found)
+        if result := await fetch_repo(tl["track"], lambda _: None, repo=self.settings.lyrics_repo):
+            await self._use_lyrics(track_id, result)
 
-    async def _use_lyrics(self, track_id: str, found: LyricsResult) -> None:
+    async def _use_lyrics(self, track_id: str, result: LyricsResult) -> None:
         tl = self.cache[track_id]
-        tl["lyrics"] = {"status": "ready", **found}
+        tl["lyrics"] = {"status": "ready", **result}
         self.cache.save(track_id)
         if track_id in self.deferred:
             tl["translation"] = {"status": "deferred"}
