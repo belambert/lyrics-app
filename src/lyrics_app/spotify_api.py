@@ -1,4 +1,4 @@
-"""Talks to the Spotify Web API: what's playing on any device, seeking, and the queue.
+"""Talks to the Spotify Web API: what's playing on any device, and seeking.
 
 Logs in once with the PKCE flow (needs only a client ID, no secret) and keeps
 the token in the cache folder. Outside mock mode, it's the only way the app
@@ -180,33 +180,6 @@ async def seek(position_ms: int) -> None:
             "log in again at /spotify/login"
         )
     r.raise_for_status()
-
-
-async def next_track() -> Track | None:
-    """The track that will play next, shaped like player.py's track dicts."""
-    try:
-        r = await _call("GET", "/queue")
-    except RateLimited:
-        return None
-    if r is None or r.status_code != 200:  # 204 = nothing playing; 5xx = try again next poll
-        return None
-    queue = r.json().get("queue") or []
-    t = queue[0] if queue else None
-    if not t or t.get("type") != "track":  # skip podcast episodes and ads
-        return None
-    return _track(t)
-
-
-async def shuffling() -> bool:
-    """Whether shuffle is on, in which case /queue often doesn't match what plays next."""
-    try:
-        r = await _call("GET", "")
-    except RateLimited:
-        return True  # unknown; assume the guess is unreliable
-    if r is None or r.status_code != 200:
-        return False
-    d = r.json()
-    return bool(d.get("shuffle_state") or d.get("smart_shuffle"))
 
 
 async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:

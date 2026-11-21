@@ -32,10 +32,10 @@ flowchart LR
 
     subgraph Server["lyrics_app (one process)"]
         SRV["server.py<br/>FastAPI routes, middleware"]
-        PIP["pipeline.py<br/>Pipeline: stages as jobs,<br/>retries, prefetch loop"]
+        PIP["pipeline.py<br/>Pipeline: stages as jobs,<br/>retries"]
         CAC["cache.py<br/>LyricsCache"]
         PLY["player.py<br/>WebApiPlayer / MockPlayer"]
-        SAPI["spotify_api.py<br/>PKCE login, now playing,<br/>seek, queue, shuffle"]
+        SAPI["spotify_api.py<br/>PKCE login, now playing,<br/>seek"]
         LYR["lyrics.py<br/>lookup chain, LRC parser"]
         TR["translate.py<br/>prompt, OpenRouter call, JSON parsing"]
         PR["prompts/*.txt"]
@@ -57,7 +57,6 @@ flowchart LR
     SRV --> PLY
     SRV --> PIP
     PLY --> SAPI
-    PIP -- "prefetch loop" --> SAPI
     SAPI --> WEB
     SAPI <--> TOK
     PIP --> LYR
@@ -74,12 +73,12 @@ flowchart LR
 |------------------|----------------------------------------------------------------------------------------|
 | `config.py`      | `Settings`: every option, read once from the environment and `.env`                    |
 | `server.py`      | FastAPI app, middleware and routes; builds the player and pipeline at startup          |
-| `pipeline.py`    | `Pipeline`: runs lookup then translation per track as jobs, retries, prefetch loop     |
+| `pipeline.py`    | `Pipeline`: runs lookup then translation per track as jobs, and retries                |
 | `cache.py`       | `LyricsCache`: entries in memory, mirrored to `cache/*.json`                           |
 | `models.py`      | `TypedDict`s for tracks, entries and the API responses; `Literal` statuses             |
 | `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing, mock data                |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
-| `spotify_api.py` | PKCE login and token refresh, now playing, seek, next queued track, shuffle state      |
+| `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
 | `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
 | `static/*.js`    | The page, as native ES modules (see below)                                             |
 
@@ -145,8 +144,6 @@ classDiagram
         <<module>>
         +now_playing()
         +seek()
-        +next_track()
-        +shuffling()
         -_call()
         -_access_token()
     }
@@ -200,7 +197,7 @@ classDiagram
         text: str
     }
     class Translation {
-        status: pending | deferred | loading | ready | skipped | disabled | error
+        status: pending | loading | ready | skipped | disabled | error
         language_code: str
         translations: list~str~
         romanized: list~str~ | None
@@ -214,7 +211,7 @@ classDiagram
     Lyrics --> "*" Line
 ```
 
-`/api/now` adds `next_status` and `server_time` to `NowPlaying`; `/api/lyrics`
+`/api/now` adds `server_time` to `NowPlaying`; `/api/lyrics`
 returns a `TrackLyricsView`, as does each `/api/lyrics/events` event: a
 `TrackLyrics` plus `done`. A `TrackLyrics` is also exactly what's written to
 `cache/<track id>.json`, but only once its lyrics are `ready`. Files are written to
@@ -234,14 +231,11 @@ classDiagram
         +cache: LyricsCache
         +view(track_id) TrackLyrics
         +playing(info)
-        +next_status(current) str
         +track(track_id) Track
         +refetch(track_id)
         +use_custom(track_id, lyrics)
         +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
-        +undefer(track_id)
-        +prefetch_loop()
         -_lookup(track_id)
         -_recheck_repo(track_id)
         -_translate(track_id)
@@ -273,18 +267,14 @@ The pipeline's state:
 | Name            | Type                         | Holds                                                         |
 |-----------------|------------------------------|---------------------------------------------------------------|
 | `cache`         | `LyricsCache`                | Recently used tracks' entries, mirroring the JSON cache       |
-| `seen`          | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now` and the queue           |
+| `seen`          | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now`, for lookups            |
 | `_tasks`        | `dict[str, asyncio.Task]`    | The running stage per track, at most one; dropped when done   |
-| `deferred`      | `set[str]`                   | Tracks prefetched while shuffling, not yet translated         |
-| `_retries`      | `dict[str, list[float]]`     | Last retry time and count for failed prefetches               |
 | `_repo_checked` | `dict[str, float]`           | When each song last looked for a new lrc-lyrics file          |
 | `current_id`    | `str \| None`                | The track last seen playing                                   |
-| `upcoming_id`   | `str \| None`                | The next queued track                                         |
-| `last_viewed`   | `float`                      | When a page last polled; prefetch pauses after 60 s idle      |
 
 Memory stays bounded for the 256 MB Fly VM: the cache and `seen` each keep the
-`MAX_TRACKS` (300) most recently used tracks, and `deferred`, `_retries` and
-`_repo_checked` keep only tracks still in one of them. An evicted entry whose lyrics
+`MAX_TRACKS` (300) most recently used tracks, and `_repo_checked` keeps only
+tracks still in one of them. An evicted entry whose lyrics
 are ready reloads from disk on its next view; an unsaved one (`not_found`, `error`)
 is looked up again. Entries with a running job are never evicted, since the job
 writes into them.
@@ -318,11 +308,11 @@ sequenceDiagram
             P->>Sp: GET /me/player/currently-playing
         end
         P-->>S: NowPlaying + sampled_at
-        S->>S: pipeline.playing(): last_viewed = now
+        S->>S: pipeline.playing()
         opt a new track started
-            S->>S: current_id = id, undefer, retry a failed stage
+            S->>S: current_id = id, retry a failed stage
         end
-        S-->>B: NowPlaying + next_status + server_time
+        S-->>B: NowPlaying + server_time
         B->>B: rebase clock if off by over 250 ms
         opt track id changed
             B->>B: newTrack() → loadLyrics()
@@ -372,13 +362,9 @@ sequenceDiagram
     Note over L: lrc-lyrics on GitHub, then LRCLIB
     L-->>S: Lyrics or None
     S->>C: save (lyrics ready)
-    alt deferred (shuffle prefetch)
-        S->>S: translation = deferred
-    else
-        S->>T: translate_lines(texts) (up to 2 model calls)
-        T-->>S: translations, romanized, model
-        S->>C: save
-    end
+    S->>T: translate_lines(texts) (up to 2 model calls)
+    T-->>S: translations, romanized, model
+    S->>C: save
 
     loop every 250 ms until done, in memory
         S->>S: view() changed?
@@ -422,7 +408,7 @@ stateDiagram-v2
     loading --> ready
     loading --> not_found
     loading --> error
-    error --> loading : retry on track start or prefetch
+    error --> loading : retry when the track starts again
 ```
 
 `TrackLyrics.translation.status`, which starts once the lyrics are `ready` (or is
@@ -432,8 +418,6 @@ stateDiagram-v2
 stateDiagram-v2
     direction LR
     [*] --> pending
-    pending --> deferred : prefetched while shuffling
-    deferred --> pending : song starts or page asks
     pending --> loading
     pending --> skipped : instrumental, no text or lyrics failed
     pending --> disabled : no OpenRouter key
@@ -452,41 +436,6 @@ When the page asks for a song whose lyrics are plain (not pasted) or weren't fou
 `REPO_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
 lines replace the old ones and the song is translated again. `done` stays false
 while any job for the song runs, so the page's stream stays open and picks up the change.
-
-### Prefetch Loop
-
-Once logged in to Spotify, a background loop prepares the next song while a page is
-open.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant PF as Pipeline.prefetch_loop
-    participant Sp as spotify_api
-    participant S as Pipeline
-
-    loop every 10 s
-        alt no page polled in 60 s
-            PF->>PF: sleep
-        else someone's watching
-            PF->>Sp: next_track() (GET /queue)
-            Sp-->>PF: Track or None
-            PF->>S: upcoming_id, seen
-            PF->>Sp: shuffling()
-            alt shuffle on and not playing yet
-                PF->>S: deferred.add (lyrics only)
-            else
-                PF->>S: undefer
-            end
-            PF->>S: ensure() starts lookup if new
-            opt failed earlier, under 3 retries, 60 s since last
-                PF->>S: retry_failed()
-            end
-        end
-    end
-```
-
-The page shows the result as the `next-ready` dot via `next_status`.
 
 ### Deployment
 

@@ -1,9 +1,7 @@
-import asyncio
 import json
 import time
 from dataclasses import replace
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -85,14 +83,6 @@ def test_ui_files_are_revalidated(client):
     assert r.headers["cache-control"] == "no-cache"
     again = client.get("/static/app.js", headers={"If-None-Match": r.headers["etag"]})
     assert again.status_code == 304
-
-
-def test_shuffling_reads_spotify_player_state(monkeypatch):
-    async def fake_call(method, path, **params):
-        return httpx.Response(200, json={"shuffle_state": False, "smart_shuffle": True})
-
-    monkeypatch.setattr(spotify_api, "_call", fake_call)
-    assert asyncio.run(spotify_api.shuffling())
 
 
 def test_pasted_lyrics_replace_the_lookup_until_refetched(client):
