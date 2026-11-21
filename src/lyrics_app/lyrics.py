@@ -27,7 +27,7 @@ _OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.I)
 def parse_lrc(text: str) -> list[Line]:
     """'[01:02.50] some words' -> [{'t': 62500, 'text': 'some words'}], sorted by time."""
     offset = 0
-    stamped: list[tuple[int, str]] = []
+    timed: list[tuple[int, str]] = []
     for raw in text.splitlines():
         raw = raw.strip()
         if m := _OFFSET.match(raw):
@@ -41,10 +41,10 @@ def parse_lrc(text: str) -> list[Line]:
         if not stamps:
             continue  # metadata tags like [ar:...] or junk
         words = _WORD_TS.sub("", raw[pos:]).strip()
-        stamped.extend((t, words) for t in stamps)
-    stamped.sort(key=lambda s: s[0])
+        timed.extend((t, words) for t in stamps)
+    timed.sort(key=lambda s: s[0])
     # LRC spec: a positive offset means lyrics should appear sooner
-    return [{"t": max(0, t - offset), "text": words} for t, words in stamped]
+    return [{"t": max(0, t - offset), "text": words} for t, words in timed]
 
 
 def parse_plain(text: str) -> list[Line]:
