@@ -27,14 +27,14 @@ def upper_casing(req: httpx.Request) -> httpx.Response:
 def test_no_key_means_no_backend():
     assert translate.backend(Settings()) is None
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
-        http = fake_openrouter(lambda req: httpx.Response(500))  # never reached
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", Settings(), http))
+        client = fake_openrouter(lambda req: httpx.Response(500))  # never reached
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", Settings(), client))
 
 
 def test_openrouter_translation_keeps_blank_lines():
-    http = fake_openrouter(upper_casing)
+    client = fake_openrouter(upper_casing)
     out = asyncio.run(
-        translate.translate_lines(["hola", "", "adiós"], "Song", "Artist", KEYED, http)
+        translate.translate_lines(["hola", "", "adiós"], "Song", "Artist", KEYED, client)
     )
     assert out["translations"] == ["HOLA", "", "ADIÓS"]
     assert out["model"] == KEYED.openrouter_model
@@ -47,17 +47,17 @@ def test_openrouter_limits_reasoning():
         sent.update(json.loads(req.content))
         return upper_casing(req)
 
-    http = fake_openrouter(handler)
-    asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, http))
+    client = fake_openrouter(handler)
+    asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client))
     assert sent["reasoning"] == {"effort": "low"}
 
 
 def test_unusable_replies_are_recorded():
     msg = {"message": {"content": "sorry, no"}, "finish_reason": "length"}
-    http = fake_openrouter(lambda req: httpx.Response(200, json={"choices": [msg]}))
+    client = fake_openrouter(lambda req: httpx.Response(200, json={"choices": [msg]}))
     attempts: list[dict] = []
     with pytest.raises(ValueError, match="usable translation"):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, http, attempts))
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client, attempts))
     assert len(attempts) == 2
     assert attempts[0]["problem"] == "Bad JSON: No JSON in model response"
     assert attempts[0]["response"] == "sorry, no"
@@ -66,28 +66,28 @@ def test_unusable_replies_are_recorded():
 
 def test_wrong_line_count_is_recorded():
     msg = {"message": {"content": '{"translations": ["a", "b"]}'}}
-    http = fake_openrouter(lambda req: httpx.Response(200, json={"choices": [msg]}))
+    client = fake_openrouter(lambda req: httpx.Response(200, json={"choices": [msg]}))
     attempts: list[dict] = []
     with pytest.raises(ValueError):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, http, attempts))
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client, attempts))
     assert attempts[1]["problem"] == "Got 2 translations for 1 lines"
 
 
 def test_failed_calls_are_recorded():
-    http = fake_openrouter(
+    client = fake_openrouter(
         lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
     )
     attempts: list[dict] = []
     with pytest.raises(RuntimeError, match="No credits"):
-        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, http, attempts))
+        asyncio.run(translate.translate_lines(["hola"], "Song", "Artist", KEYED, client, attempts))
     assert len(attempts) == 1
     assert attempts[0]["problem"] == "The model call failed"
     assert attempts[0]["seconds"] >= 0
 
 
 def test_openrouter_errors_are_reported():
-    http = fake_openrouter(
+    client = fake_openrouter(
         lambda req: httpx.Response(402, json={"error": {"message": "No credits"}})
     )
     with pytest.raises(RuntimeError, match="No credits"):
-        asyncio.run(translate._call_openrouter("hi", KEYED, http))
+        asyncio.run(translate._call_openrouter("hi", KEYED, client))

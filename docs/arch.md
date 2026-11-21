@@ -92,8 +92,8 @@ As the app starts, `lifespan()` opens one `httpx.AsyncClient` for every outside
 service and builds the pipeline with it; the client is closed on shutdown. httpx
 keeps a connection pool per host, so the 2 s Spotify polls, LRCLIB, GitHub and
 OpenRouter each reuse their connections. Each request sets its own timeout, from
-10 s for Spotify to 180 s for a translation. `lyrics.py` and `translate.py` take the
-client as an `http` argument, and `spotify_api.use_http()` gives it to the Spotify
+10 s for Spotify to 180 s for a translation. `lyrics.py` and `translate.py` take it
+as a `client` argument, and `spotify_api.use_http_client()` gives it to the Spotify
 calls.
 
 ## Classes and Data

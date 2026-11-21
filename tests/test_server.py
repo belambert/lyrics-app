@@ -77,5 +77,5 @@ def test_pasted_lyrics_replace_the_lookup_until_refetched(client):
 
 
 def test_services_share_one_http_client(client):
-    assert server.pipeline.http is spotify_api._http
-    assert server.pipeline.http.headers["User-Agent"].startswith("lyrics-app/")
+    assert server.pipeline.client is spotify_api._http_client
+    assert server.pipeline.client.headers["User-Agent"].startswith("lyrics-app/")

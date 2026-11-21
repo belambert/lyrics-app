@@ -47,9 +47,9 @@ async def lifespan(_: FastAPI):
     """Open the shared HTTP client and start the pipeline; close both on shutdown."""
     global pipeline
     # one client for every service: it keeps a connection pool per host
-    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=10) as http:
-        spotify_api.use_http(http)
-        pipeline = Pipeline(LyricsCache(settings.cache_dir), settings, http)
+    async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=10) as client:
+        spotify_api.use_http_client(client)
+        pipeline = Pipeline(LyricsCache(settings.cache_dir), settings, client)
         task = None
         if not settings.mock and spotify_api.enabled():
             task = asyncio.create_task(pipeline.prefetch_loop())

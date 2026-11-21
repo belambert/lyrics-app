@@ -22,14 +22,14 @@ def make(tmp_path):
     return make
 
 
-async def lyrics_found(track, note, repo, http):
+async def lyrics_found(track, note, repo, client):
     return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hola"}]}
 
 
 def test_lookup_steps_are_visible_while_running(make, monkeypatch):
     pipe, seen = make(mock=False), []
 
-    async def fetch(track, note, repo, http):
+    async def fetch(track, note, repo, client):
         note("Checking")
         seen.extend(pipe.cache["steps"]["lyrics"]["steps"])
 
@@ -44,7 +44,7 @@ def test_lookup_steps_are_visible_while_running(make, monkeypatch):
 
 
 def test_translation_failure_exposes_debug_info(make, monkeypatch):
-    async def fail(lines, title, artist, s, http, attempts):
+    async def fail(lines, title, artist, s, client, attempts):
         attempts.append({"problem": "Bad JSON", "response": "nope", "seconds": 1.5})
         raise ValueError("unusable")
 
@@ -115,7 +115,7 @@ def test_repo_recheck_is_throttled_and_skips_pasted_lyrics(make):
 
 
 def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):
-    async def slow(texts, title, artist, s, http, attempts):
+    async def slow(texts, title, artist, s, client, attempts):
         await asyncio.sleep(10)
 
     pipe, tid = make(mock=False), "mock:track:busy"

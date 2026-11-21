@@ -32,10 +32,10 @@ Stage = Callable[[str], Coroutine[Any, Any, None]]
 
 
 class Pipeline:
-    def __init__(self, cache: LyricsCache, settings: Settings, http: httpx.AsyncClient) -> None:
+    def __init__(self, cache: LyricsCache, settings: Settings, client: httpx.AsyncClient) -> None:
         self.cache = cache
         self.settings = settings
-        self.http = http
+        self.client = client
         self.seen: dict[str, Track] = {}  # track metadata from playback and the queue
         self.deferred: set[str] = set()  # prefetched while shuffling: translate once it plays
         self.current_id: str | None = None  # track last seen playing, to notice a new one
@@ -218,7 +218,7 @@ class Pipeline:
                 result = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
             else:
                 result = await fetch_lyrics(
-                    tl["track"], note, repo=self.settings.lyrics_repo, http=self.http
+                    tl["track"], note, repo=self.settings.lyrics_repo, client=self.client
                 )
         except Exception as ex:
             tl["lyrics"] = {"status": "error", "error": f"{type(ex).__name__}: {ex}"}
@@ -235,7 +235,7 @@ class Pipeline:
         self._repo_checked[track_id] = time.time()
         tl = self.cache[track_id]
         repo = self.settings.lyrics_repo
-        if result := await fetch_repo(tl["track"], lambda _: None, repo=repo, http=self.http):
+        if result := await fetch_repo(tl["track"], lambda _: None, repo=repo, client=self.client):
             await self._use_lyrics(track_id, result)
 
     async def _use_lyrics(self, track_id: str, result: LyricsResult) -> None:
@@ -270,7 +270,7 @@ class Pipeline:
                 tl["track"]["name"],
                 tl["track"]["artist"],
                 self.settings,
-                self.http,
+                self.client,
                 attempts,
             )
             tl["translation"] = {"status": "ready", **result}

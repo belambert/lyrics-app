@@ -53,9 +53,9 @@ def unavailable_reason() -> str:
 
 
 async def _call_openrouter(
-    prompt: str, s: Settings, http: httpx.AsyncClient
+    prompt: str, s: Settings, client: httpx.AsyncClient
 ) -> tuple[str, str, str | None]:
-    r = await http.post(
+    r = await client.post(
         OPENROUTER_URL,
         headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
         json={
@@ -116,7 +116,7 @@ async def translate_lines(
     title: str,
     artist: str,
     s: Settings,
-    http: httpx.AsyncClient,
+    client: httpx.AsyncClient,
     attempts: list[dict[str, Any]] | None = None,
 ) -> TranslationResult:
     """Returns arrays aligned to `lines` (which may include blanks).
@@ -140,7 +140,7 @@ async def translate_lines(
         attempts.append(attempt)
         start = time.monotonic()
         try:
-            text, model, attempt["finish_reason"] = await _call_openrouter(prompt, s, http)
+            text, model, attempt["finish_reason"] = await _call_openrouter(prompt, s, client)
         finally:  # a timeout's duration is the clue, so record it on failure too
             attempt["seconds"] = round(time.monotonic() - start, 1)
         attempt["response"] = text[:MAX_DEBUG_CHARS]
