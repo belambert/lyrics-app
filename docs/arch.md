@@ -387,9 +387,9 @@ The page shows the result as the `next-ready` dot via `next_status`.
 
 ```mermaid
 flowchart LR
-    PR[pull request] --> CI["lint.yml: black, isort<br/>test.yml: pytest"]
-    Push[push to main] --> D[deploy.yml]
-    D --> CI2[lint + test] --> F["flyctl deploy --remote-only<br/>(if FLY_API_TOKEN set)"]
+    PR[pull request or push to main] --> CI["lint.yml: black, isort<br/>test.yml: pytest"]
+    Rel[published release] --> D[deploy.yml]
+    D --> CI2[lint + test] --> F[flyctl deploy --remote-only]
     F --> M["Fly machine<br/>shared-cpu-1x, 256 MB<br/>auto stop / start"]
     M --- V[("volume lyrics_cache<br/>mounted at /data")]
 ```
