@@ -49,66 +49,7 @@ def unavailable_reason() -> str:
     return "Add OPENROUTER_API_KEY to .env."
 
 
-# ------------------------------------------------------------ model call
-
-
-async def _call_openrouter(
-    prompt: str, s: Settings, client: httpx.AsyncClient
-) -> tuple[str, str, str | None]:
-    r = await client.post(
-        OPENROUTER_URL,
-        headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
-        json={
-            "model": s.openrouter_model,
-            "max_tokens": 8000,
-            # reasoning counts against max_tokens and can use it all, leaving no reply
-            "reasoning": {"effort": "low"},
-            "messages": [
-                {"role": "system", "content": SYSTEM},
-                {"role": "user", "content": prompt},
-            ],
-        },
-        timeout=OPENROUTER_TIMEOUT_S,
-    )
-    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
-    if r.is_error or "error" in data:
-        detail = (data.get("error") or {}).get("message") or r.text
-        raise RuntimeError(f"OpenRouter: {detail[:300]}")
-    choice = data["choices"][0]
-    content = choice["message"].get("content") or ""
-    return content, data.get("model", s.openrouter_model), choice.get("finish_reason")
-
-
 # ------------------------------------------------------------ translation
-
-
-def _extract_json(text: str) -> dict[str, Any]:
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end == -1:
-        raise ValueError("No JSON in model response")
-    return json.loads(text[start : end + 1])
-
-
-def _parse(text: str, n: int) -> tuple[dict[str, Any], str | None]:
-    """The model's reply as JSON, and what makes it unusable (None if it's fine)."""
-    try:
-        data = _extract_json(text)
-    except ValueError as ex:  # no JSON, or invalid JSON
-        return {}, f"Bad JSON: {ex}"
-    raw = data.get("translations")
-    if not isinstance(raw, list):
-        return data, "Reply has no list of translations"
-    if len(raw) != n:
-        return data, f"Got {len(raw)} translations for {n} lines"
-    if not any(str(t).strip() for t in raw):
-        return data, "All translations are empty"
-    return data, None
-
-
-def _fit(items: Any, n: int) -> list[str]:
-    items = [str(x) if x is not None else "" for x in (items or [])]
-    return (items + [""] * n)[:n]
 
 
 async def translate_lines(
@@ -167,3 +108,62 @@ async def translate_lines(
         "romanized": roman,
         "model": model,
     }
+
+
+def _parse(text: str, n: int) -> tuple[dict[str, Any], str | None]:
+    """The model's reply as JSON, and what makes it unusable (None if it's fine)."""
+    try:
+        data = _extract_json(text)
+    except ValueError as ex:  # no JSON, or invalid JSON
+        return {}, f"Bad JSON: {ex}"
+    raw = data.get("translations")
+    if not isinstance(raw, list):
+        return data, "Reply has no list of translations"
+    if len(raw) != n:
+        return data, f"Got {len(raw)} translations for {n} lines"
+    if not any(str(t).strip() for t in raw):
+        return data, "All translations are empty"
+    return data, None
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
+    start, end = text.find("{"), text.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("No JSON in model response")
+    return json.loads(text[start : end + 1])
+
+
+def _fit(items: Any, n: int) -> list[str]:
+    items = [str(x) if x is not None else "" for x in (items or [])]
+    return (items + [""] * n)[:n]
+
+
+# ------------------------------------------------------------ model call
+
+
+async def _call_openrouter(
+    prompt: str, s: Settings, client: httpx.AsyncClient
+) -> tuple[str, str, str | None]:
+    r = await client.post(
+        OPENROUTER_URL,
+        headers={"Authorization": f"Bearer {s.openrouter_api_key}"},
+        json={
+            "model": s.openrouter_model,
+            "max_tokens": 8000,
+            # reasoning counts against max_tokens and can use it all, leaving no reply
+            "reasoning": {"effort": "low"},
+            "messages": [
+                {"role": "system", "content": SYSTEM},
+                {"role": "user", "content": prompt},
+            ],
+        },
+        timeout=OPENROUTER_TIMEOUT_S,
+    )
+    data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    if r.is_error or "error" in data:
+        detail = (data.get("error") or {}).get("message") or r.text
+        raise RuntimeError(f"OpenRouter: {detail[:300]}")
+    choice = data["choices"][0]
+    content = choice["message"].get("content") or ""
+    return content, data.get("model", s.openrouter_model), choice.get("finish_reason")
