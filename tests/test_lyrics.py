@@ -101,7 +101,7 @@ def test_repo_tries_the_release_that_was_asked_for_first():
 
     track = {**TRACK, "id": "spotify:track:played", "linked_id": "spotify:track:asked"}
     log = lyrics.Log()
-    result = asyncio.run(lyrics.fetch_repo(track, log, repo=REPO, client=mock_http(handler)))
+    result = asyncio.run(lyrics.fetch_custom(track, log, repo=REPO, client=mock_http(handler)))
 
     assert result and result["source"] == "github"
     assert [s["query"] for s in log.steps] == ["lyrics/asked.lrc", "lyrics/played.lrc"]

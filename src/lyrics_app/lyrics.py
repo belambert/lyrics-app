@@ -31,12 +31,12 @@ async def fetch_lyrics(
     outage isn't reported as 'not found'. Each attempt is added to `log` as it starts.
     """
     log = log or Log()
-    return await fetch_repo(track, log, repo=repo, client=client) or await _fetch_lrclib(
+    return await fetch_custom(track, log, repo=repo, client=client) or await _fetch_lrclib(
         track, log, client
     )
 
 
-async def fetch_repo(
+async def fetch_custom(
     track: Track, log: Log, *, repo: str, client: httpx.AsyncClient
 ) -> LyricsResult | None:
     """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable.
