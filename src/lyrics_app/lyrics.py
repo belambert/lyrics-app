@@ -47,12 +47,12 @@ async def fetch_custom(
         return None
     for id in (track.get("linked_id"), track.get("id")):
         if id and id.startswith("spotify:track:"):
-            if result := await _fetch_lrc(id, log, repo, client):
+            if result := await _fetch_custom_lrc(id, log, repo, client):
                 return result
     return None
 
 
-async def _fetch_lrc(
+async def _fetch_custom_lrc(
     id: str, log: Log, repo: str, client: httpx.AsyncClient
 ) -> LyricsResult | None:
     path = f"lyrics/{id.removeprefix('spotify:track:')}.lrc"
