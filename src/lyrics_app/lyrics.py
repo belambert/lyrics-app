@@ -159,7 +159,7 @@ def _candidate(r: dict, track: Track, best: dict | None) -> Candidate:
         "title": r.get("trackName") or "",
         "artist": r.get("artistName") or "",
         "album": r.get("albumName") or "",
-        "diff": round(_diff(r, track), 1),
+        "diff": round(_diff(r, track), 3),
         "synced": bool(r.get("syncedLyrics")),
         "plain": bool(r.get("plainLyrics")),
         "instrumental": bool(r.get("instrumental")),

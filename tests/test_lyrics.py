@@ -191,7 +191,7 @@ def test_every_query_runs_and_reports_its_results():
         (c["id"], c["diff"], c["synced"], c["match"], c["chosen"]) for c in by_title["results"]
     ] == [
         (1, 0.0, False, True, False),
-        (2, 1.2, True, True, True),
+        (2, 1.24, True, True, True),
         (3, 0.0, True, False, False),
     ]
 

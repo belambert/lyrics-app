@@ -152,7 +152,7 @@ function resultsList(results) {
     `${results.length} result${results.length === 1 ? "" : "s"}`,
     `${count((r) => r.synced)} synced`,
     `${count((r) => r.match)} match`,
-    `closest Δ ${closest.toFixed(1)}s`,
+    `closest Δ ${closest.toFixed(3)}s`,
   ].join(" · ")));
 
   const table = el("table");
@@ -179,7 +179,7 @@ function el(tag, cls = "", text = "") {
   return e;
 }
 
-const signed = (s) => `${s > 0 ? "+" : s < 0 ? "−" : "±"}${Math.abs(s).toFixed(1)}s`;
+const signed = (s) => `${s > 0 ? "+" : s < 0 ? "−" : "±"}${Math.abs(s).toFixed(3)}s`;
 
 function noticeText(L, T) {
   const parts = [];
