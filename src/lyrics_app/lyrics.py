@@ -86,7 +86,7 @@ async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> Ly
         "duration": round(duration_s),
     }
     step = log.attempt("LRCLIB", "exact match", _terms(params))
-    r = await _get(client, "get", params, step)
+    r = await _lrclib_get(client, "get", params, step)
     data = r.json() if r.status_code == 200 and _has_lyrics(r.json()) else None
     _report(step, data, "no exact match")
 
@@ -100,7 +100,7 @@ async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> Ly
         if data:
             break
         step = log.attempt("LRCLIB", method, _terms(params))
-        r = await _get(client, "search", params, step)
+        r = await _lrclib_get(client, "search", params, step)
         results = r.json() if r.status_code == 200 else []
         data = _pick_best(results, duration_s)
         miss = (
@@ -151,7 +151,7 @@ def _clean_title(title: str) -> str:
     return title.strip()
 
 
-async def _get(
+async def _lrclib_get(
     client: httpx.AsyncClient, path: str, params: dict[str, Any], step: Step
 ) -> httpx.Response:
     """GET with retries on 5xx (LRCLIB sometimes answers 503 'server is busy').
