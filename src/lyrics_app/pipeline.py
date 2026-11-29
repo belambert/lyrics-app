@@ -14,10 +14,10 @@ from typing import Any
 
 import httpx
 
-from . import translate
+from . import mock, translate
 from .cache import LyricsCache
 from .config import Settings
-from .lyrics import MOCK_LRC, MOCK_TRANSLATION, Log, fetch_lyrics, fetch_repo, finish, parse_lrc
+from .lyrics import Log, fetch_lyrics, fetch_repo, finish, parse_lrc
 from .models import LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
 REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
@@ -157,7 +157,7 @@ class Pipeline:
                 step = log.attempt("Mock", "built-in lyrics", track_id)
                 await asyncio.sleep(0.4)
                 finish(step, "found", "synced")
-                result = {"synced": True, "instrumental": False, "lines": parse_lrc(MOCK_LRC)}
+                result = {"synced": True, "instrumental": False, "lines": parse_lrc(mock.LRC)}
             else:
                 result = await fetch_lyrics(
                     tl["track"], log, repo=self.settings.lyrics_repo, client=self.client
@@ -198,7 +198,7 @@ class Pipeline:
             return
         if self.settings.mock:
             await asyncio.sleep(1.5)  # pretend we're calling the model
-            tl["translation"] = {"status": "ready", **MOCK_TRANSLATION}
+            tl["translation"] = {"status": "ready", **mock.TRANSLATION}
             return
         if not translate.available(self.settings):
             tl["translation"] = {"status": "disabled", "error": translate.unavailable_reason()}

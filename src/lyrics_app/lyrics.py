@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 import httpx
 
-from .models import Line, LyricsResult, Step, Track, TranslationResult
+from .models import Line, LyricsResult, Step, Track
 
 LRCLIB = "https://lrclib.net/api"
 LRCLIB_TIMEOUT_S = 20
@@ -20,76 +20,6 @@ LRCLIB_TIMEOUT_S = 20
 _TS = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
 _WORD_TS = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")  # enhanced-LRC word stamps
 _OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.I)
-
-
-def parse_lrc(text: str) -> list[Line]:
-    """'[01:02.50] some words' -> [{'t': 62500, 'text': 'some words'}], sorted by time."""
-    offset = 0
-    timed: list[tuple[int, str]] = []
-    for raw in text.splitlines():
-        raw = raw.strip()
-        if m := _OFFSET.match(raw):
-            offset = int(m.group(1))
-            continue
-        stamps, pos = [], 0
-        while m := _TS.match(raw, pos):  # a line can carry several timestamps
-            secs = float(m.group(2).replace(":", "."))
-            stamps.append(round((int(m.group(1)) * 60 + secs) * 1000))
-            pos = m.end()
-        if not stamps:
-            continue  # metadata tags like [ar:...] or junk
-        words = _WORD_TS.sub("", raw[pos:]).strip()
-        timed.extend((t, words) for t in stamps)
-    timed.sort(key=lambda s: s[0])
-    # LRC spec: a positive offset means lyrics should appear sooner
-    return [{"t": max(0, t - offset), "text": words} for t, words in timed]
-
-
-def parse_plain(text: str) -> list[Line]:
-    return [{"t": None, "text": l.strip()} for l in text.splitlines()]
-
-
-def _clean_title(title: str) -> str:
-    """'Song - Remastered 2011' / 'Song (feat. X)' -> 'Song'."""
-    title = re.sub(r"\s+-\s+.*$", "", title)
-    title = re.sub(r"\s*[\(\[](feat|ft|with|from)\.?\s[^\)\]]*[\)\]]", "", title, flags=re.I)
-    return title.strip()
-
-
-def _has_lyrics(d: dict | None) -> bool:
-    return bool(d and (d.get("syncedLyrics") or d.get("plainLyrics") or d.get("instrumental")))
-
-
-def _pick_best(results: list[dict], duration_s: float) -> dict | None:
-    candidates = [r for r in results if _has_lyrics(r)]
-    if not candidates:
-        return None
-
-    def score(r: dict) -> tuple:
-        diff = abs((r.get("duration") or 0) - duration_s)
-        return (diff > 5, not r.get("syncedLyrics"), diff)  # close length first, then synced
-
-    best = min(candidates, key=score)
-    return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
-
-
-class Log:
-    """A lookup's attempts, for the page: what was tried, with which terms, and how it went."""
-
-    def __init__(self) -> None:
-        self.steps: list[Step] = []
-        self._start = time.monotonic()
-
-    def attempt(self, source: str, method: str, query: str) -> Step:
-        step: Step = {
-            "t": round(time.monotonic() - self._start, 1),
-            "source": source,
-            "method": method,
-            "query": query,
-            "outcome": "trying",
-        }
-        self.steps.append(step)
-        return step
 
 
 async def fetch_lyrics(
@@ -197,23 +127,28 @@ async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> Ly
     }
 
 
-def finish(step: Step, outcome: Literal["found", "missed", "failed"], detail: str) -> None:
-    """Record how an attempt went."""
-    step["outcome"], step["detail"] = outcome, detail
+def _pick_best(results: list[dict], duration_s: float) -> dict | None:
+    candidates = [r for r in results if _has_lyrics(r)]
+    if not candidates:
+        return None
+
+    def score(r: dict) -> tuple:
+        diff = abs((r.get("duration") or 0) - duration_s)
+        return (diff > 5, not r.get("syncedLyrics"), diff)  # close length first, then synced
+
+    best = min(candidates, key=score)
+    return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
 
 
-def _terms(params: dict[str, Any]) -> str:
-    return " · ".join(f"{k}: {v}" for k, v in params.items())
+def _has_lyrics(d: dict | None) -> bool:
+    return bool(d and (d.get("syncedLyrics") or d.get("plainLyrics") or d.get("instrumental")))
 
 
-def _report(step: Step, data: dict | None, miss: str) -> None:
-    if not data:
-        finish(step, "missed", miss)
-        return
-    kind = "synced" if data.get("syncedLyrics") else "plain, not synced"
-    if data.get("instrumental"):
-        kind = "instrumental"
-    finish(step, "found", f"LRCLIB #{data.get('id')}, {kind}")
+def _clean_title(title: str) -> str:
+    """'Song - Remastered 2011' / 'Song (feat. X)' -> 'Song'."""
+    title = re.sub(r"\s+-\s+.*$", "", title)
+    title = re.sub(r"\s*[\(\[](feat|ft|with|from)\.?\s[^\)\]]*[\)\]]", "", title, flags=re.I)
+    return title.strip()
 
 
 async def _get(
@@ -236,42 +171,66 @@ async def _get(
     raise RuntimeError(f"LRCLIB unavailable (HTTP {r.status_code}); try again shortly")
 
 
-# Original placeholder lyrics for the mock player (LYRICS_MOCK=1).
-MOCK_LRC = """\
-[00:02.00]La ciudad se apaga lentamente
-[00:06.50]y las farolas cuentan lo que callo
-[00:11.00]camino sola por la avenida
-[00:15.50]con tu nombre guardado en el bolsillo
-[00:20.00]
-[00:22.00]Ay, la noche no tiene prisa
-[00:26.50]el café se enfría sobre la mesa
-[00:31.00]si mañana vuelves con la brisa
-[00:35.50]dejaré la puerta entreabierta
-[00:40.00]
-[00:42.00]La ciudad se apaga lentamente
-[00:46.50]y yo aprendo a esperar
-[00:51.00]
-"""
+class Log:
+    """A lookup's attempts, for the page: what was tried, with which terms, and how it went."""
 
-MOCK_TRANSLATION: TranslationResult = {
-    "language_code": "es",
-    "language_name": "Spanish",
-    "is_target_language": False,
-    "translations": [
-        "The city slowly goes dark",
-        "and the streetlights tell what I keep quiet",
-        "I walk alone down the avenue",
-        "with your name tucked in my pocket",
-        "",
-        "Oh, the night is in no hurry",
-        "the coffee goes cold on the table",
-        "if you come back tomorrow with the breeze",
-        "I'll leave the door ajar",
-        "",
-        "The city slowly goes dark",
-        "and I'm learning how to wait",
-        "",
-    ],
-    "romanized": None,
-    "model": "mock",
-}
+    def __init__(self) -> None:
+        self.steps: list[Step] = []
+        self._start = time.monotonic()
+
+    def attempt(self, source: str, method: str, query: str) -> Step:
+        step: Step = {
+            "t": round(time.monotonic() - self._start, 1),
+            "source": source,
+            "method": method,
+            "query": query,
+            "outcome": "trying",
+        }
+        self.steps.append(step)
+        return step
+
+
+def finish(step: Step, outcome: Literal["found", "missed", "failed"], detail: str) -> None:
+    """Record how an attempt went."""
+    step["outcome"], step["detail"] = outcome, detail
+
+
+def _report(step: Step, data: dict | None, miss: str) -> None:
+    if not data:
+        finish(step, "missed", miss)
+        return
+    kind = "synced" if data.get("syncedLyrics") else "plain, not synced"
+    if data.get("instrumental"):
+        kind = "instrumental"
+    finish(step, "found", f"LRCLIB #{data.get('id')}, {kind}")
+
+
+def _terms(params: dict[str, Any]) -> str:
+    return " · ".join(f"{k}: {v}" for k, v in params.items())
+
+
+def parse_lrc(text: str) -> list[Line]:
+    """'[01:02.50] some words' -> [{'t': 62500, 'text': 'some words'}], sorted by time."""
+    offset = 0
+    timed: list[tuple[int, str]] = []
+    for raw in text.splitlines():
+        raw = raw.strip()
+        if m := _OFFSET.match(raw):
+            offset = int(m.group(1))
+            continue
+        stamps, pos = [], 0
+        while m := _TS.match(raw, pos):  # a line can carry several timestamps
+            secs = float(m.group(2).replace(":", "."))
+            stamps.append(round((int(m.group(1)) * 60 + secs) * 1000))
+            pos = m.end()
+        if not stamps:
+            continue  # metadata tags like [ar:...] or junk
+        words = _WORD_TS.sub("", raw[pos:]).strip()
+        timed.extend((t, words) for t in stamps)
+    timed.sort(key=lambda s: s[0])
+    # LRC spec: a positive offset means lyrics should appear sooner
+    return [{"t": max(0, t - offset), "text": words} for t, words in timed]
+
+
+def parse_plain(text: str) -> list[Line]:
+    return [{"t": None, "text": l.strip()} for l in text.splitlines()]

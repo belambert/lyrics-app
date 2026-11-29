@@ -76,7 +76,8 @@ flowchart LR
 | `pipeline.py`    | `Pipeline`: runs lookup then translation per track as jobs, and retries                |
 | `cache.py`       | `LyricsCache`: entries in memory, mirrored to `cache/*.json`                           |
 | `models.py`      | `TypedDict`s for tracks, entries and the API responses; `Literal` statuses             |
-| `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing, mock data                |
+| `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing                           |
+| `mock.py`        | Placeholder lyrics and translation for mock mode (`LYRICS_MOCK=1`)                     |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
 | `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
