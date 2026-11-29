@@ -45,6 +45,22 @@ class Step(TypedDict):
     query: str  # the search terms or id sent
     outcome: Literal["trying", "found", "missed", "failed"]
     detail: NotRequired[str]
+    results: NotRequired[list[Candidate]]  # LRCLIB queries only, once they've answered
+
+
+class Candidate(TypedDict):
+    """One LRCLIB result, as the lookup panel lists it."""
+
+    id: int | None
+    title: str
+    artist: str
+    album: str
+    diff: float  # seconds longer (+) or shorter (-) than the Spotify track
+    synced: bool
+    plain: bool
+    instrumental: bool
+    match: bool  # title and artist match the Spotify track
+    chosen: bool
 
 
 class LyricsResult(TypedDict):

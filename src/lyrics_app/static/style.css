@@ -87,6 +87,16 @@ header {
 #lookup .failed .mark { color: var(--warn); }
 #lookup .found .how { color: rgba(255, 255, 255, 0.85); }
 #lookup .spinner { align-self: center; }
+#lookup .results { grid-column: 3; margin-top: 2px; }
+#lookup .results summary { color: rgba(255, 255, 255, 0.7); }
+#lookup table { border-collapse: collapse; margin: 2px 0 4px; width: 100%; }
+#lookup td { padding: 1px 6px 1px 0; color: var(--past); vertical-align: baseline; }
+#lookup td.song { overflow-wrap: anywhere; }
+#lookup td.kind, #lookup td.match { white-space: nowrap; }
+#lookup td.diff { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#lookup .match.yes { color: rgba(255, 255, 255, 0.7); }
+#lookup tr.chosen td { color: rgba(255, 255, 255, 0.9); }
+#lookup tr.chosen .pick { color: var(--accent); }
 
 /* Lyrics */
 main {

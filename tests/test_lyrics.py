@@ -30,10 +30,10 @@ def test_lookup_reports_each_step(monkeypatch):
     log = lyrics.Log()
 
     assert asyncio.run(lyrics.fetch_lyrics(track, log, repo=REPO, client=client)) is None
-    assert [(s["method"], s["outcome"], s["detail"]) for s in log.steps] == [
-        ("exact match", "missed", "no exact match"),
-        ("search by title and artist", "missed", "no results"),
-        ("keyword search", "missed", "no results"),
+    assert [(s["method"], s["outcome"], s["detail"], s["results"]) for s in log.steps] == [
+        ("exact match", "missed", "no results", []),
+        ("search by title and artist", "missed", "no results", []),
+        ("keyword search", "missed", "no results", []),
     ]
     assert log.steps[0]["query"] == (
         "track_name: Song · artist_name: Artist · album_name: Album · duration: 180"
@@ -88,7 +88,7 @@ def test_repo_miss_falls_back_to_lrclib():
 
     result = asyncio.run(lyrics.fetch_lyrics(TRACK, repo=REPO, client=client))
     assert result and result["lines"] == [{"t": 1000, "text": "from lrclib"}]
-    assert hosts == ["raw.githubusercontent.com", "lrclib.net"]
+    assert hosts == ["raw.githubusercontent.com"] + ["lrclib.net"] * 3
 
 
 def test_repo_tries_the_release_that_was_asked_for_first():
@@ -116,16 +116,108 @@ def test_repo_error_falls_back_to_lrclib():
 
     result = asyncio.run(lyrics.fetch_lyrics(TRACK, log, repo=REPO, client=client))
     assert result and result["source_id"] == 7
-    github, exact = log.steps
+    github, exact, *_ = log.steps
     assert (github["outcome"], github["detail"]) == ("failed", "unreachable (ConnectError)")
-    assert (exact["outcome"], exact["detail"]) == ("found", "LRCLIB #7, synced")
+    assert (exact["outcome"], exact["detail"]) == ("found", "picked LRCLIB #7, synced")
 
 
 def test_repo_skipped_for_non_spotify_ids():
     client, hosts = _mock_http(lambda _: httpx.Response(500))
 
     asyncio.run(lyrics.fetch_lyrics({**TRACK, "id": "mock:track:1"}, repo=REPO, client=client))
-    assert hosts == ["lrclib.net"]
+    assert set(hosts) == {"lrclib.net"}
+
+
+def hit(id: int, title="Song", artist="Artist", synced=True, duration=180.0) -> dict:
+    lrc = {"syncedLyrics": "[00:01.00] hi"} if synced else {"plainLyrics": "hi"}
+    return {"id": id, "trackName": title, "artistName": artist, "duration": duration, **lrc}
+
+
+@pytest.mark.parametrize(
+    "results, best",
+    [
+        ([hit(1, title="Other", duration=180), hit(2, duration=184)], 2),  # match beats length
+        ([hit(1, synced=False), hit(2, duration=183)], 2),  # timings beat length
+        ([hit(1, duration=183), hit(2, duration=179.5)], 2),  # then the closest length
+        ([hit(1, title="Other"), hit(2, synced=False)], 2),  # match beats timings
+        ([hit(1, duration=200)], None),  # too far off to be the same recording
+    ],
+)
+def test_pick_best_ranks_match_then_timings_then_length(results, best):
+    picked = lyrics._pick_best(results, TRACK)
+    assert (picked and picked["id"]) == best
+
+
+@pytest.mark.parametrize(
+    "title, artist, match",
+    [
+        ("song!", "ARTIST", True),
+        ("Song (feat. Guest)", "Guest & Artist", True),
+        ("Song - Live", "Artist", True),
+        ("Song (Remastered 2011)", "Artist", True),
+        ("Song", "Other, Artist", True),
+        ("Song", "Other feat. Artist", True),
+        ("Song Remix", "Artist", False),
+        ("Song", "Artistry", False),
+        ("Song", "18 Artist", False),  # fan uploads
+        ("Song", "Artist - Topic", False),
+    ],
+)
+def test_matches_ignores_case_punctuation_and_versions(title, artist, match):
+    assert lyrics._matches({"trackName": title, "artistName": artist}, TRACK) is match
+
+
+def lrclib(get, search) -> httpx.AsyncClient:
+    """LRCLIB answering /get with `get` and both searches with `search`."""
+    return mock_http(lambda req: get if req.url.path.endswith("/get") else search)
+
+
+def test_every_query_runs_and_reports_its_results():
+    exact = hit(1, synced=False)
+    search = httpx.Response(200, json=[hit(1, synced=False), hit(2, duration=181.24), hit(3, "X")])
+    log = lyrics.Log()
+
+    result = asyncio.run(
+        lyrics._fetch_lrclib(TRACK, log, lrclib(httpx.Response(200, json=exact), search))
+    )
+    assert result and result["source_id"] == 2 and result["synced"]
+    assert [(s["outcome"], s["detail"]) for s in log.steps] == [
+        ("missed", "none picked"),
+        ("found", "picked LRCLIB #2, synced"),
+        ("found", "picked LRCLIB #2, synced"),
+    ]
+    _, by_title, _ = log.steps
+    assert [
+        (c["id"], c["diff"], c["synced"], c["match"], c["chosen"]) for c in by_title["results"]
+    ] == [
+        (1, 0.0, False, True, False),
+        (2, 1.2, True, True, True),
+        (3, 0.0, True, False, False),
+    ]
+
+
+def test_a_failed_query_doesnt_block_the_others(monkeypatch):
+    async def no_sleep(_: float) -> None:
+        pass
+
+    monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
+    log = lyrics.Log()
+    client = lrclib(httpx.Response(503), httpx.Response(200, json=[hit(2)]))
+
+    result = asyncio.run(lyrics._fetch_lrclib(TRACK, log, client))
+    assert result and result["source_id"] == 2
+    assert [s["outcome"] for s in log.steps] == ["failed", "found", "found"]
+
+
+def test_lrclib_down_raises_rather_than_not_found(monkeypatch):
+    async def no_sleep(_: float) -> None:
+        pass
+
+    monkeypatch.setattr(lyrics.asyncio, "sleep", no_sleep)
+    client = lrclib(httpx.Response(503), httpx.Response(503))
+
+    with pytest.raises(RuntimeError, match="LRCLIB unavailable"):
+        asyncio.run(lyrics._fetch_lrclib(TRACK, lyrics.Log(), client))
 
 
 def test_parse_lrc_sorts_and_skips_metadata():
