@@ -1,8 +1,9 @@
-// User input: timing offset, toggles, refetch, seeking by click and manual scroll.
+// User input: timing offset, toggles, refetch, flag, seeking by click and manual scroll.
 
 import { $, MANUAL_SCROLL_MS, OFFSET_STEP_MS, S, store } from "./state.js";
 import { autoScroll, clearLyrics, linesEl, scrollToActive, scroller, showMessage, syncOffsetUI, tick } from "./render.js";
 import { loadLyrics } from "./poll.js";
+import { position } from "./timing.js";
 
 function setOffset(v) {
   S.offset = Math.max(-3000, Math.min(3000, Math.round(v)));
@@ -46,6 +47,18 @@ $("refresh").addEventListener("click", async () => {
   clearLyrics();
   showMessage("Finding lyrics…");
   loadLyrics(id);
+});
+
+// Open a pre-filled email to whoever runs the server, with what's needed to debug this song
+$("flag").addEventListener("click", async () => {
+  if (!S.trackId) return;
+  const q = new URLSearchParams({
+    id: S.trackId, position_ms: Math.round(position()), offset_ms: S.offset, line: S.active,
+    translation: $("show-trans").checked, romanization: $("show-roman").checked,
+  });
+  const r = await fetch(`/api/flag?${q}`);
+  if (!r.ok) return alert(`Couldn’t flag this song: ${(await r.json()).detail}`);
+  location.href = (await r.json()).mailto;
 });
 
 // Click a line to jump there in the song

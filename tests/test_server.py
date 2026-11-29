@@ -46,6 +46,22 @@ def test_unknown_track_is_404(client):
     assert client.get("/api/lyrics", params={"id": "nope"}).status_code == 404
 
 
+def test_flag_is_off_without_an_address(client):
+    assert client.get("/api/now").json()["can_flag"] is False
+    assert client.get("/api/flag", params={"id": "mock:track:1"}).status_code == 404
+
+
+def test_flag_returns_a_mailto_link(client, monkeypatch):
+    use(monkeypatch, flag_email="me@example.com")
+    assert client.get("/api/now").json()["can_flag"] is True
+
+    params = {"id": "mock:track:1", "position_ms": 5000, "line": 0, "romanization": "false"}
+    link = client.get("/api/flag", params=params, headers={"User-Agent": "Tester"}).json()["mailto"]
+    assert link.startswith("mailto:me@example.com?subject=Lyrics%20flag")
+    assert "Browser%3A%20Tester" in link and "romanization%20off" in link
+    assert client.get("/api/flag", params={"id": "nope"}).status_code == 404
+
+
 def test_password(client, monkeypatch):
     use(monkeypatch, password="hunter2")
     assert client.get("/").status_code == 401

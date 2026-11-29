@@ -30,7 +30,7 @@ from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, spotify_api, translate
+from . import config, flag, spotify_api, translate
 from .cache import LyricsCache
 from .config import USER_AGENT, Settings
 from .mock import MockPlayer
@@ -124,7 +124,7 @@ async def now() -> dict[str, Any]:
     info = await player.now_playing()
     pipeline.playing(info)
     # the page's clock (say, a phone's) may disagree with ours; this lets it convert sampled_at
-    return {**info, "server_time": time.time() * 1000}
+    return {**info, "server_time": time.time() * 1000, "can_flag": bool(settings.flag_email)}
 
 
 @app.get("/api/lyrics")
@@ -161,6 +161,26 @@ async def refresh(id: str) -> dict[str, bool]:
     """Forget the cached result for a track and fetch again (e.g. wrong match)."""
     pipeline.refetch(id)
     return {"ok": True}
+
+
+@app.get("/api/flag")
+async def flag_track(
+    id: str,
+    request: Request,
+    position_ms: int = 0,
+    offset_ms: int = 0,
+    line: int = -1,
+    translation: bool = True,
+    romanization: bool = True,
+) -> dict[str, str]:
+    """A mailto link reporting this track's lyrics as wrong, with what's needed to debug it."""
+    if not settings.flag_email:
+        raise HTTPException(404, "Set FLAG_EMAIL to turn on flagging.")
+    if (tl := pipeline.ensure(id)) is None:
+        raise HTTPException(404, "Unknown track; it must be playing first.")
+    ua = request.headers.get("user-agent", "")
+    page = flag.PageState(position_ms, offset_ms, line, translation, romanization, ua)
+    return {"mailto": flag.mailto(settings.flag_email, tl, page, settings.base_url)}
 
 
 class Seek(BaseModel):

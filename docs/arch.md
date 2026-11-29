@@ -79,6 +79,7 @@ flowchart LR
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
 | `player.py`      | The `Player` protocol (`now_playing()`, `seek()`) and `WebApiPlayer`                   |
+| `flag.py`        | The ⚑ Flag email: a `mailto:` link to `FLAG_EMAIL` with a song's debugging details     |
 | `static/*.js`    | The page, as native ES modules (see below)                                             |
 
 The page loads `static/app.js` with `<script type="module">`; it imports the rest,
@@ -91,7 +92,7 @@ with no build step:
 | `timing.js`        | `position()` clock interpolation and `findLine()`; no DOM, so tested |
 | `poll.js`          | `/api/now` polling, track changes, the lyrics event stream           |
 | `render.js`        | `render()`, highlighting, scrolling, `tick()`, the progress bar      |
-| `controls.js`      | Offset, toggles, keyboard shortcuts, refetch, click to seek          |
+| `controls.js`      | Offset, toggles, keyboard shortcuts, refetch, flag, click to seek    |
 | `wake.js`          | Screen wake lock while playing                                       |
 
 `main()` builds a `Settings` from the environment (falling back to `.env`) and

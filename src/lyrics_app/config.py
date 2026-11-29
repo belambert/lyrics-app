@@ -27,6 +27,7 @@ class Settings:
     openrouter_model: str = "z-ai/glm-5.3"
     target_language: str = "English"
     debug: bool = False  # shows the lookup panel and translation debugging details on the page
+    flag_email: str = ""  # where the page's ⚑ Flag button addresses its email; empty hides it
 
     @property
     def base_url(self) -> str:
@@ -57,6 +58,7 @@ class Settings:
             openrouter_model=get("OPENROUTER_MODEL", d.openrouter_model),
             target_language=get("TARGET_LANGUAGE", d.target_language),
             debug=env.get("DEBUG") == "1",
+            flag_email=get("FLAG_EMAIL", "").strip(),
         )
 
 
