@@ -8,6 +8,11 @@ def test_unset_and_empty_variables_use_defaults():
     assert Settings.from_env({"PORT": "", "HOST": ""}) == Settings()
 
 
+def test_debug_is_off_unless_set_to_1():
+    assert not Settings().debug and not Settings.from_env({"DEBUG": "0"}).debug
+    assert Settings.from_env({"DEBUG": "1"}).debug
+
+
 def test_variables_are_parsed():
     s = Settings.from_env(
         {

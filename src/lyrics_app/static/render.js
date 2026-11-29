@@ -75,7 +75,7 @@ function renderLyrics(entry) {
   const frag = document.createDocumentFragment();
   const notice = noticeText(L, T);
   if (notice) { const n = document.createElement("div"); n.className = "notice"; n.textContent = notice; frag.append(n); }
-  if (T.status === "error" && T.debug) frag.append(debugPanel(T));
+  if (S.debug && T.status === "error" && T.debug) frag.append(debugPanel(T));
 
   S.lineEls = L.lines.map((line, i) => {
     const el = document.createElement("div");
@@ -112,6 +112,7 @@ function renderLyrics(entry) {
 
 // What the lookup tried, with which terms, and how each went; stays up while the song plays
 function renderLookup(L) {
+  if (!S.debug) return; // stays hidden, as index.html starts it
   const steps = L.steps || []; // none for songs cached before steps were kept
   const key = L.status + JSON.stringify(steps);
   if (key === S.lookupKey) return;

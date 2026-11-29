@@ -113,6 +113,12 @@ def _cross_site(request: Request) -> bool:
 # ---------------------------------------------------------------- API
 
 
+@app.get("/api/config")
+async def page_config() -> dict[str, bool]:
+    """Settings the page needs once, as it loads."""
+    return {"debug": settings.debug}
+
+
 @app.get("/api/now")
 async def now() -> dict[str, Any]:
     info = await player.now_playing()

@@ -13,6 +13,7 @@ export const store = {
 };
 
 export const S = {
+  debug: false,     // DEBUG=1 on the server: show the lookup panel and translation debugging
   trackId: null,
   base: { pos: 0, at: 0, playing: false, duration: 0 }, // last trusted sample
   lines: [],        // [{t, text}]
