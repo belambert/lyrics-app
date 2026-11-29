@@ -58,91 +58,6 @@ def logged_in() -> bool:
     return _token is not None
 
 
-def authorize_url(redirect_uri: str) -> str:
-    verifier = secrets.token_urlsafe(64)
-    state = secrets.token_urlsafe(16)
-    _verifiers[state] = verifier
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
-    return (
-        AUTH_URL
-        + "?"
-        + urlencode(
-            {
-                "client_id": _client_id,
-                "response_type": "code",
-                "redirect_uri": redirect_uri,
-                "scope": SCOPES,
-                "state": state,
-                "code_challenge_method": "S256",
-                "code_challenge": challenge.decode(),
-            }
-        )
-    )
-
-
-def _store(data: dict[str, Any]) -> None:
-    global _token
-    # A refresh response may omit the refresh token; keep the one we had.
-    refresh = data.get("refresh_token") or (_token or {}).get("refresh_token")
-    _token = {
-        "access_token": data["access_token"],
-        "refresh_token": refresh,
-        "expires_at": time.time() + data.get("expires_in", 3600),
-    }
-    if _token_path:
-        _token_path.write_text(json.dumps(_token))
-
-
-async def _token_request(form: dict[str, str]) -> None:
-    r = await _http_client.post(TOKEN_URL, data={"client_id": _client_id, **form}, timeout=15)
-    r.raise_for_status()
-    _store(r.json())
-
-
-async def finish_login(code: str, state: str, redirect_uri: str) -> None:
-    verifier = _verifiers.pop(state, None)
-    if verifier is None:
-        raise ValueError("Unknown or expired login attempt; start again at /spotify/login.")
-    await _token_request(
-        {
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "code_verifier": verifier,
-        }
-    )
-
-
-async def _access_token() -> str | None:
-    if _token is not None and not _expiring(_token):
-        return _token["access_token"]
-    # one refresh at a time; callers that waited reuse its result instead of refreshing again
-    async with _refresh_lock:
-        if _token is not None and _expiring(_token):
-            await _refresh(_token["refresh_token"])
-    return _token["access_token"] if _token else None
-
-
-def _expiring(token: dict[str, Any]) -> bool:
-    return token["expires_at"] - 60 < time.time()
-
-
-async def _refresh(refresh_token: str) -> None:
-    global _token
-    try:
-        await _token_request({"grant_type": "refresh_token", "refresh_token": refresh_token})
-    except httpx.HTTPStatusError:  # revoked or expired: log in again
-        _token = None
-        if _token_path:
-            _token_path.unlink(missing_ok=True)
-
-
-class RateLimited(Exception):
-    def __init__(self, retry_after: float) -> None:
-        super().__init__(f"Spotify rate limit; retry in {retry_after:.0f}s")
-        self.retry_after = retry_after
-
-
 async def now_playing() -> NowPlaying | None:
     """What's playing on any of your devices, shaped like player.py's results. None if logged out."""
     started = time.time()
@@ -183,6 +98,48 @@ async def seek(position_ms: int) -> None:
     r.raise_for_status()
 
 
+class RateLimited(Exception):
+    def __init__(self, retry_after: float) -> None:
+        super().__init__(f"Spotify rate limit; retry in {retry_after:.0f}s")
+        self.retry_after = retry_after
+
+
+def authorize_url(redirect_uri: str) -> str:
+    verifier = secrets.token_urlsafe(64)
+    state = secrets.token_urlsafe(16)
+    _verifiers[state] = verifier
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
+    return (
+        AUTH_URL
+        + "?"
+        + urlencode(
+            {
+                "client_id": _client_id,
+                "response_type": "code",
+                "redirect_uri": redirect_uri,
+                "scope": SCOPES,
+                "state": state,
+                "code_challenge_method": "S256",
+                "code_challenge": challenge.decode(),
+            }
+        )
+    )
+
+
+async def finish_login(code: str, state: str, redirect_uri: str) -> None:
+    verifier = _verifiers.pop(state, None)
+    if verifier is None:
+        raise ValueError("Unknown or expired login attempt; start again at /spotify/login.")
+    await _token_request(
+        {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        }
+    )
+
+
 async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
     token = await _access_token()
     if not token:
@@ -209,3 +166,46 @@ def _track(t: dict[str, Any]) -> Track:
     if linked := t.get("linked_from"):
         track["linked_id"] = linked["uri"]
     return track
+
+
+async def _access_token() -> str | None:
+    if _token is not None and not _expiring(_token):
+        return _token["access_token"]
+    # one refresh at a time; callers that waited reuse its result instead of refreshing again
+    async with _refresh_lock:
+        if _token is not None and _expiring(_token):
+            await _refresh(_token["refresh_token"])
+    return _token["access_token"] if _token else None
+
+
+def _expiring(token: dict[str, Any]) -> bool:
+    return token["expires_at"] - 60 < time.time()
+
+
+async def _refresh(refresh_token: str) -> None:
+    global _token
+    try:
+        await _token_request({"grant_type": "refresh_token", "refresh_token": refresh_token})
+    except httpx.HTTPStatusError:  # revoked or expired: log in again
+        _token = None
+        if _token_path:
+            _token_path.unlink(missing_ok=True)
+
+
+async def _token_request(form: dict[str, str]) -> None:
+    r = await _http_client.post(TOKEN_URL, data={"client_id": _client_id, **form}, timeout=15)
+    r.raise_for_status()
+    _store(r.json())
+
+
+def _store(data: dict[str, Any]) -> None:
+    global _token
+    # A refresh response may omit the refresh token; keep the one we had.
+    refresh = data.get("refresh_token") or (_token or {}).get("refresh_token")
+    _token = {
+        "access_token": data["access_token"],
+        "refresh_token": refresh,
+        "expires_at": time.time() + data.get("expires_in", 3600),
+    }
+    if _token_path:
+        _token_path.write_text(json.dumps(_token))
