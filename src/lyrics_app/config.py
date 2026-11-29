@@ -26,7 +26,6 @@ class Settings:
     openrouter_api_key: str = ""
     openrouter_model: str = "z-ai/glm-5.3"
     target_language: str = "English"
-    lyrics_repo: str = "belambert/lrc-lyrics"  # empty turns it off
 
     @property
     def base_url(self) -> str:
@@ -56,7 +55,6 @@ class Settings:
             openrouter_api_key=get("OPENROUTER_API_KEY", ""),
             openrouter_model=get("OPENROUTER_MODEL", d.openrouter_model),
             target_language=get("TARGET_LANGUAGE", d.target_language),
-            lyrics_repo=env.get("LYRICS_REPO", d.lyrics_repo) or "",
         )
 
 

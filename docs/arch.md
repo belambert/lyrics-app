@@ -48,7 +48,6 @@ flowchart LR
 
     subgraph External
         WEB["Spotify Web API"]
-        GH["GitHub raw<br/>belambert/lrc-lyrics"]
         LRC["LRCLIB"]
         OR["OpenRouter"]
     end
@@ -60,7 +59,6 @@ flowchart LR
     SAPI --> WEB
     SAPI <--> TOK
     PIP --> LYR
-    LYR --> GH
     LYR --> LRC
     PIP --> TR
     TR --> PR
@@ -76,7 +74,7 @@ flowchart LR
 | `pipeline.py`    | `Pipeline`: runs lookup then translation per track as jobs, and retries                |
 | `cache.py`       | `LyricsCache`: entries in memory, mirrored to `cache/*.json`                           |
 | `models.py`      | `TypedDict`s for tracks, entries and the API responses; `Literal` statuses             |
-| `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing                           |
+| `lyrics.py`      | LRCLIB queries and ranking, LRC and plain-text parsing                                 |
 | `mock.py`        | Mock mode (`LYRICS_MOCK=1`): `MockPlayer` plus placeholder lyrics and translation      |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
@@ -104,7 +102,7 @@ client ID.
 
 As the app starts, `lifespan()` opens one `httpx.AsyncClient` for every outside
 service and builds the pipeline with it; the client is closed on shutdown. httpx
-keeps a connection pool per host, so the 2 s Spotify polls, LRCLIB, GitHub and
+keeps a connection pool per host, so the 2 s Spotify polls, LRCLIB and
 OpenRouter each reuse their connections. Each request sets its own timeout, from
 10 s for Spotify to 180 s for a translation. `lyrics.py` and `translate.py` take it
 as a `client` argument, and `spotify_api.use_http_client()` gives it to the Spotify
@@ -189,7 +187,6 @@ classDiagram
         synced: bool
         instrumental: bool
         lines: list~Line~
-        source: github
         source_id: int  "LRCLIB id"
         steps: list~Step~
     }
@@ -257,7 +254,6 @@ classDiagram
         +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
         -_lookup(track_id)
-        -_recheck_custom(track_id)
         -_translate(track_id)
     }
     class LyricsCache {
@@ -271,7 +267,6 @@ classDiagram
     class lyrics {
         <<module>>
         +fetch_lyrics()
-        +fetch_custom()
     }
     class translate {
         <<module>>
@@ -284,17 +279,15 @@ classDiagram
 
 The pipeline's state:
 
-| Name              | Type                         | Holds                                                         |
-|-------------------|------------------------------|---------------------------------------------------------------|
-| `cache`           | `LyricsCache`                | Recently used tracks' entries, mirroring the JSON cache       |
-| `seen`            | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now`, for lookups            |
-| `_tasks`          | `dict[str, asyncio.Task]`    | The running stage per track, at most one; dropped when done   |
-| `_custom_checked` | `dict[str, float]`           | When each song last looked for a new lrc-lyrics file          |
-| `current_id`      | `str \| None`                | The track last seen playing                                   |
+| Name         | Type                         | Holds                                                         |
+|--------------|------------------------------|---------------------------------------------------------------|
+| `cache`      | `LyricsCache`                | Recently used tracks' entries, mirroring the JSON cache       |
+| `seen`       | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now`, for lookups            |
+| `_tasks`     | `dict[str, asyncio.Task]`    | The running stage per track, at most one; dropped when done   |
+| `current_id` | `str \| None`                | The track last seen playing                                   |
 
 Memory stays bounded for the 256 MB Fly VM: the cache and `seen` each keep the
-`MAX_TRACKS` (300) most recently used tracks, and `_custom_checked` keeps only
-tracks still in one of them. An evicted entry whose lyrics
+`MAX_TRACKS` (300) most recently used tracks. An evicted entry whose lyrics
 are ready reloads from disk on its next view; an unsaved one (`not_found`, `error`)
 is looked up again. Entries with a running job are never evicted, since the job
 writes into them.
@@ -379,7 +372,7 @@ sequenceDiagram
     end
     S-->>B: event: TrackLyrics, done=false
 
-    Note over L: lrc-lyrics on GitHub, then LRCLIB
+    Note over L: LRCLIB: exact match and two searches at once
     L-->>S: Lyrics or None
     S->>C: save (lyrics ready)
     S->>T: translate_lines(texts) (up to 2 model calls)
@@ -400,11 +393,7 @@ The lookup chain in `lyrics.fetch_lyrics`:
 
 ```mermaid
 flowchart TD
-    A[fetch_lyrics] --> G{"Spotify id and<br/>LYRICS_REPO set?"}
-    G -- yes --> GH["GET raw.githubusercontent.com/<br/>LYRICS_REPO/main/lyrics/&lt;id&gt;.lrc"]
-    GH -- "200 with timed lines" --> R1[synced, source=github]
-    GH -- "404 / error" --> X
-    G -- no --> X["LRCLIB, all at once: /get (exact: title, artist,<br/>album, duration), /search by title and artist,<br/>/search by keywords"]
+    A[fetch_lyrics] --> X["LRCLIB, all at once: /get (exact: title, artist,<br/>album, duration), /search by title and artist,<br/>/search by keywords"]
     X --> P["pool the results; drop any over 15 s off;<br/>rank: title and artist match, then timings,<br/>then closest length"]
     P -- best --> R2[synced, plain or instrumental]
     P -- none --> NF[None: status=not_found]
@@ -451,12 +440,6 @@ stateDiagram-v2
 
 `↻ Refetch` cancels any running job and deletes the entry and its cache file, so
 the page's new stream starts over.
-
-When the page asks for a song whose lyrics are plain or weren't found,
-`Pipeline.view()` starts `_recheck_custom` in the background, at most once per
-`CUSTOM_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
-lines replace the old ones and the song is translated again. `done` stays false
-while any job for the song runs, so the page's stream stays open and picks up the change.
 
 ### Deployment
 
