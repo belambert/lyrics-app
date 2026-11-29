@@ -33,9 +33,10 @@ from pydantic import BaseModel
 from . import config, spotify_api, translate
 from .cache import LyricsCache
 from .config import USER_AGENT, Settings
+from .mock import MockPlayer
 from .models import TrackLyricsView
 from .pipeline import Pipeline
-from .player import MockPlayer, Player, WebApiPlayer
+from .player import Player, WebApiPlayer
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}

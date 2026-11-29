@@ -34,7 +34,7 @@ flowchart LR
         SRV["server.py<br/>FastAPI routes, middleware"]
         PIP["pipeline.py<br/>Pipeline: stages as jobs,<br/>retries"]
         CAC["cache.py<br/>LyricsCache"]
-        PLY["player.py<br/>WebApiPlayer / MockPlayer"]
+        PLY["player.py / mock.py<br/>WebApiPlayer / MockPlayer"]
         SAPI["spotify_api.py<br/>PKCE login, now playing,<br/>seek"]
         LYR["lyrics.py<br/>lookup chain, LRC parser"]
         TR["translate.py<br/>prompt, OpenRouter call, JSON parsing"]
@@ -77,10 +77,10 @@ flowchart LR
 | `cache.py`       | `LyricsCache`: entries in memory, mirrored to `cache/*.json`                           |
 | `models.py`      | `TypedDict`s for tracks, entries and the API responses; `Literal` statuses             |
 | `lyrics.py`      | lrc-lyrics → LRCLIB lookup chain, LRC and plain-text parsing                           |
-| `mock.py`        | Placeholder lyrics and translation for mock mode (`LYRICS_MOCK=1`)                     |
+| `mock.py`        | Mock mode (`LYRICS_MOCK=1`): `MockPlayer` plus placeholder lyrics and translation      |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
-| `player.py`      | Two interchangeable players with `now_playing()` and `seek()`                          |
+| `player.py`      | The `Player` protocol (`now_playing()`, `seek()`) and `WebApiPlayer`                   |
 | `static/*.js`    | The page, as native ES modules (see below)                                             |
 
 The page loads `static/app.js` with `<script type="module">`; it imports the rest,
