@@ -12,14 +12,16 @@ from typing import Any, Literal
 
 import httpx
 
-from .models import Line, LyricsResult, Step, Track
+from .models import Candidate, Line, LyricsResult, Step, Track
 
 LRCLIB = "https://lrclib.net/api"
 LRCLIB_TIMEOUT_S = 20
+MAX_DIFF_S = 15  # a result further off in length is usually another version, with other timings
 
 _TS = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
 _WORD_TS = re.compile(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>")  # enhanced-LRC word stamps
 _OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.I)
+_ARTIST_SEP = re.compile(r"\s*(?:[,&/;]|\b(?:feat|ft)\.?\s|\bx\b)\s*", re.I)  # "A, B & C feat. D"
 
 
 async def fetch_lyrics(
@@ -76,39 +78,43 @@ async def _fetch_custom_lrc(
 
 
 async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> LyricsResult | None:
-    duration_s = track["duration_ms"] / 1000
-
-    # 1) exact lookup (fast, best match when metadata lines up)
-    params: dict[str, Any] = {
-        "track_name": track["name"],
-        "artist_name": track["artist"],
-        "album_name": track["album"],
-        "duration": round(duration_s),
-    }
-    step = log.attempt("LRCLIB", "exact match", _terms(params))
-    r = await _lrclib_get(client, "get", params, step)
-    data = r.json() if r.status_code == 200 and _has_lyrics(r.json()) else None
-    _report(step, data, "no exact match")
-
-    # 2) fuzzy search with a cleaned-up title
+    """The best of all LRCLIB queries' results; raises if LRCLIB failed and nothing was found."""
     title = _clean_title(track["name"])
-    searches = (
-        ("search by title and artist", {"track_name": title, "artist_name": track["artist"]}),
-        ("keyword search", {"q": f"{title} {track['artist']}"}),
+    queries: tuple[tuple[str, str, dict[str, Any]], ...] = (
+        (
+            "exact match",
+            "get",
+            {
+                "track_name": track["name"],
+                "artist_name": track["artist"],
+                "album_name": track["album"],
+                "duration": round(track["duration_ms"] / 1000),
+            },
+        ),
+        (
+            "search by title and artist",
+            "search",
+            {"track_name": title, "artist_name": track["artist"]},
+        ),
+        ("keyword search", "search", {"q": f"{title} {track['artist']}"}),
     )
-    for method, params in searches:
-        if data:
-            break
-        step = log.attempt("LRCLIB", method, _terms(params))
-        r = await _lrclib_get(client, "search", params, step)
-        results = r.json() if r.status_code == 200 else []
-        data = _pick_best(results, duration_s)
-        miss = (
-            f"{len(results)} results, none close to the song's length" if results else "no results"
-        )
-        _report(step, data, miss)
+    steps = [log.attempt("LRCLIB", method, _terms(params)) for method, _, params in queries]
+    # every query runs, so the page can compare them; one failing shouldn't stop the others
+    replies = await asyncio.gather(
+        *(_lrclib_query(client, path, params, s) for (_, path, params), s in zip(queries, steps)),
+        return_exceptions=True,
+    )
+    results = [r for reply in replies if isinstance(reply, list) for r in reply]
+    data = _pick_best(results, track)
 
+    for step, reply in zip(steps, replies):
+        if isinstance(reply, BaseException):
+            finish(step, "failed", str(reply))
+        else:
+            _report(step, reply, track, data)
     if data is None:
+        if errors := [r for r in replies if isinstance(r, BaseException)]:
+            raise errors[0]
         return None
     if data.get("instrumental"):
         return {"synced": False, "instrumental": True, "lines": [], "source_id": data.get("id")}
@@ -127,17 +133,64 @@ async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> Ly
     }
 
 
-def _pick_best(results: list[dict], duration_s: float) -> dict | None:
-    candidates = [r for r in results if _has_lyrics(r)]
-    if not candidates:
-        return None
+def _pick_best(results: list[dict], track: Track) -> dict | None:
+    """A title and artist match first, then timings, then the closest length; None if all too far off."""
+    ok = [r for r in results if _has_lyrics(r) and abs(_diff(r, track)) <= MAX_DIFF_S]
+    return min(
+        ok,
+        key=lambda r: (not _matches(r, track), not _timed(r), abs(_diff(r, track))),
+        default=None,
+    )
 
-    def score(r: dict) -> tuple:
-        diff = abs((r.get("duration") or 0) - duration_s)
-        return (diff > 5, not r.get("syncedLyrics"), diff)  # close length first, then synced
 
-    best = min(candidates, key=score)
-    return best if abs((best.get("duration") or 0) - duration_s) <= 15 else None
+def _report(step: Step, results: list[dict], track: Track, best: dict | None) -> None:
+    """Record a query's results for the page, and whether the pick came from them."""
+    step["results"] = [_candidate(r, track, best) for r in results]
+    if best and any(r.get("id") == best.get("id") for r in results):
+        kind = "instrumental" if best.get("instrumental") else "synced" if _timed(best) else "plain"
+        finish(step, "found", f"picked LRCLIB #{best.get('id')}, {kind}")
+    else:
+        finish(step, "missed", "none picked" if results else "no results")
+
+
+def _candidate(r: dict, track: Track, best: dict | None) -> Candidate:
+    return {
+        "id": r.get("id"),
+        "title": r.get("trackName") or "",
+        "artist": r.get("artistName") or "",
+        "album": r.get("albumName") or "",
+        "diff": round(_diff(r, track), 3),
+        "synced": bool(r.get("syncedLyrics")),
+        "plain": bool(r.get("plainLyrics")),
+        "instrumental": bool(r.get("instrumental")),
+        "match": _matches(r, track),
+        "chosen": best is not None and r.get("id") == best.get("id"),
+    }
+
+
+def _matches(r: dict, track: Track) -> bool:
+    """Whether a result has the track's title and its artist as one of the result's artists."""
+    title = _norm(_clean_title(r.get("trackName") or ""))
+    if title != _norm(_clean_title(track["name"])):
+        return False
+    # whole names only: fan uploads credit "18 Queen" or "Queen - Topic"
+    names = r.get("artistName") or ""
+    artists = {_norm(names), *(_norm(a) for a in _ARTIST_SEP.split(names))}
+    return _norm(track["artist"]) in artists
+
+
+def _norm(s: str) -> str:
+    """Lowercase words only, so punctuation and spacing don't block a match."""
+    return " ".join(re.sub(r"[^\w]+", " ", s.lower()).split())
+
+
+def _timed(r: dict) -> bool:
+    return bool(r.get("syncedLyrics") or r.get("instrumental"))  # instrumentals need no timings
+
+
+def _diff(r: dict, track: Track) -> float:
+    """Seconds the result is longer (+) or shorter (-) than the Spotify track."""
+    return (r.get("duration") or 0) - track["duration_ms"] / 1000
 
 
 def _has_lyrics(d: dict | None) -> bool:
@@ -145,10 +198,22 @@ def _has_lyrics(d: dict | None) -> bool:
 
 
 def _clean_title(title: str) -> str:
-    """'Song - Remastered 2011' / 'Song (feat. X)' -> 'Song'."""
+    """'Song - Remastered 2011' / 'Song (feat. X)' / 'Song (2011 Remaster)' -> 'Song'."""
     title = re.sub(r"\s+-\s+.*$", "", title)
     title = re.sub(r"\s*[\(\[](feat|ft|with|from)\.?\s[^\)\]]*[\)\]]", "", title, flags=re.I)
+    title = re.sub(r"\s*[\(\[][^\)\]]*remaster[^\)\]]*[\)\]]", "", title, flags=re.I)
     return title.strip()
+
+
+async def _lrclib_query(
+    client: httpx.AsyncClient, path: str, params: dict[str, Any], step: Step
+) -> list[dict]:
+    """A query's results as a list; /get answers with one record, or 404 for none."""
+    r = await _lrclib_get(client, path, params, step)
+    if r.status_code != 200:
+        return []
+    data = r.json()
+    return data if isinstance(data, list) else [data]
 
 
 async def _lrclib_get(
@@ -193,16 +258,6 @@ class Log:
 def finish(step: Step, outcome: Literal["found", "missed", "failed"], detail: str) -> None:
     """Record how an attempt went."""
     step["outcome"], step["detail"] = outcome, detail
-
-
-def _report(step: Step, data: dict | None, miss: str) -> None:
-    if not data:
-        finish(step, "missed", miss)
-        return
-    kind = "synced" if data.get("syncedLyrics") else "plain, not synced"
-    if data.get("instrumental"):
-        kind = "instrumental"
-    finish(step, "found", f"LRCLIB #{data.get('id')}, {kind}")
 
 
 def _terms(params: dict[str, Any]) -> str:

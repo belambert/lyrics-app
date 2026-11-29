@@ -129,20 +129,57 @@ function renderLookup(L) {
   lookup.querySelector("ol").replaceChildren(...steps.map((s) => {
     const li = document.createElement("li");
     li.className = s.outcome;
-    const cell = (cls, text) => {
-      const el = document.createElement("span");
-      el.className = cls; el.textContent = text;
-      return el;
-    };
     li.append(
-      s.outcome === "trying" ? cell("spinner", "") : cell("mark", { found: "✓", missed: "✗", failed: "!" }[s.outcome]),
-      cell("t", `${s.t.toFixed(1)}s`),
-      cell("how", `${s.source} · ${s.method}${s.detail ? ` — ${s.detail}` : ""}`),
-      cell("query", s.query),
+      s.outcome === "trying" ? el("span", "spinner") : el("span", "mark", { found: "✓", missed: "✗", failed: "!" }[s.outcome]),
+      el("span", "t", `${s.t.toFixed(1)}s`),
+      el("span", "how", `${s.source} · ${s.method}${s.detail ? ` — ${s.detail}` : ""}`),
+      el("span", "query", s.query),
     );
+    if (s.results?.length) li.append(resultsList(s.results));
     return li;
   }));
 }
+
+// A query's LRCLIB results, ranked the way the server picks: match, then timings, then length
+function resultsList(results) {
+  const rank = (r) => [!r.match, !(r.synced || r.instrumental), Math.abs(r.diff)];
+  const byRank = (a, b) => rank(a).reduce((d, v, i) => d || v - rank(b)[i], 0);
+  const count = (f) => results.filter(f).length;
+  const closest = Math.min(...results.map((r) => Math.abs(r.diff)));
+
+  const box = el("details", "results");
+  box.append(el("summary", "", [
+    `${results.length} result${results.length === 1 ? "" : "s"}`,
+    `${count((r) => r.synced)} synced`,
+    `${count((r) => r.match)} match`,
+    `closest Δ ${closest.toFixed(3)}s`,
+  ].join(" · ")));
+
+  const table = el("table");
+  table.append(...[...results].sort(byRank).map((r) => {
+    const tr = el("tr", r.chosen ? "chosen" : "");
+    tr.append(
+      el("td", "pick", r.chosen ? "▶" : ""),
+      el("td", "song", `${r.title} — ${r.artist}`),
+      el("td", "kind", r.instrumental ? "instrumental" : r.synced ? "synced" : r.plain ? "plain" : "none"),
+      el("td", r.match ? "match yes" : "match", r.match ? "match" : "no match"),
+      el("td", "diff", signed(r.diff)),
+    );
+    tr.title = `LRCLIB #${r.id}${r.album ? ` · ${r.album}` : ""}`;
+    return tr;
+  }));
+  box.append(table);
+  return box;
+}
+
+function el(tag, cls = "", text = "") {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.textContent = text;
+  return e;
+}
+
+const signed = (s) => `${s > 0 ? "+" : s < 0 ? "−" : "±"}${Math.abs(s).toFixed(3)}s`;
 
 function noticeText(L, T) {
   const parts = [];

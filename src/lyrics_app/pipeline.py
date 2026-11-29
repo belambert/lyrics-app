@@ -164,8 +164,9 @@ class Pipeline:
                 )
         except Exception as ex:
             error = f"{type(ex).__name__}: {ex}"
-            if log.steps and log.steps[-1]["outcome"] == "trying":
-                finish(log.steps[-1], "failed", error)
+            for step in log.steps:  # several can be running at once
+                if step["outcome"] == "trying":
+                    finish(step, "failed", error)
             tl["lyrics"] = {"status": "error", "error": error, "steps": log.steps}
             tl["translation"] = {"status": "skipped"}
             return

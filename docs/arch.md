@@ -200,6 +200,16 @@ classDiagram
         query: str  "search terms or path"
         outcome: trying | found | missed | failed
         detail: str
+        results: list~Candidate~  "LRCLIB only"
+    }
+    class Candidate {
+        id: int
+        title: str
+        artist: str
+        diff: float  "seconds vs Spotify"
+        synced: bool
+        match: bool
+        chosen: bool
     }
     class Line {
         t: int | None  "ms"
@@ -219,6 +229,7 @@ classDiagram
     TrackLyrics --> Translation
     Lyrics --> "*" Line
     Lyrics --> "*" Step
+    Step --> "*" Candidate
 ```
 
 `/api/now` adds `server_time` to `NowPlaying`; `/api/lyrics`
@@ -393,14 +404,17 @@ flowchart TD
     G -- yes --> GH["GET raw.githubusercontent.com/<br/>LYRICS_REPO/main/lyrics/&lt;id&gt;.lrc"]
     GH -- "200 with timed lines" --> R1[synced, source=github]
     GH -- "404 / error" --> X
-    G -- no --> X["LRCLIB /get<br/>(exact: title, artist, album, duration)"]
-    X -- hit --> R2[synced, plain or instrumental]
-    X -- miss --> Y["LRCLIB /search by title and artist,<br/>then by keywords; best by duration"]
-    Y -- hit --> R2
-    Y -- miss --> NF[None: status=not_found]
-    X -. "5xx after 6 tries" .-> ERR[raise: status=error]
-    Y -. "5xx after 6 tries" .-> ERR
+    G -- no --> X["LRCLIB, all at once: /get (exact: title, artist,<br/>album, duration), /search by title and artist,<br/>/search by keywords"]
+    X --> P["pool the results; drop any over 15 s off;<br/>rank: title and artist match, then timings,<br/>then closest length"]
+    P -- best --> R2[synced, plain or instrumental]
+    P -- none --> NF[None: status=not_found]
+    X -. "nothing found and a query hit<br/>5xx after 6 tries" .-> ERR[raise: status=error]
 ```
+
+A result matches when its cleaned title (no `feat.`, ` - Live`, `(Remastered)`)
+equals the Spotify title, and the Spotify artist is its whole artist name or one of
+the names in it (`A, B & C feat. D`). Each query's step keeps all its results as
+`Candidate`s, which the lookup panel lists under a count line.
 
 Translation sends only non-blank lines, numbered, in one prompt. A reply is
 rejected if it isn't JSON, has the wrong number of lines, or is all blank; one
