@@ -1,8 +1,7 @@
 """Reads what Spotify is playing.
 
 WebApiPlayer asks the Spotify Web API, which sees every device on your account.
-MockPlayer fakes a looping track so you can work on the UI without Spotify (set
-LYRICS_MOCK=1).
+mock.MockPlayer stands in for it in mock mode (LYRICS_MOCK=1).
 """
 
 from __future__ import annotations
@@ -59,33 +58,3 @@ class WebApiPlayer:
                 "sampled_at": time.time() * 1000,
             }
             self._next_at = time.time() + self.REFRESH_S
-
-
-class MockPlayer:
-    """A fake 60-second track that loops, for testing without Spotify."""
-
-    DURATION_MS = 60_000
-
-    def __init__(self) -> None:
-        self._start = time.time()
-
-    async def now_playing(self) -> NowPlaying:
-        now = time.time()
-        pos = int((now - self._start) * 1000) % self.DURATION_MS
-        return {
-            "state": "playing",
-            "is_ad": False,
-            "track": {
-                "id": "mock:track:1",
-                "name": "La Ciudad Se Apaga",
-                "artist": "Demo Artist",
-                "album": "Demo Album",
-                "duration_ms": self.DURATION_MS,
-                "artwork_url": None,
-            },
-            "position_ms": pos,
-            "sampled_at": now * 1000,
-        }
-
-    async def seek(self, position_ms: int) -> None:
-        self._start = time.time() - position_ms / 1000
