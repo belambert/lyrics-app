@@ -17,10 +17,10 @@ import httpx
 from . import mock, translate
 from .cache import LyricsCache
 from .config import Settings
-from .lyrics import Log, fetch_lyrics, fetch_repo, finish, parse_lrc
+from .lyrics import Log, fetch_custom, fetch_lyrics, finish, parse_lrc
 from .models import LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
-REPO_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
+CUSTOM_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
 MAX_TRACKS = 300  # tracks kept in memory; the hosted VM has 256 MB
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
@@ -36,7 +36,7 @@ class Pipeline:
         self.seen: OrderedDict[str, Track] = OrderedDict()  # metadata from playback
         self.current_id: str | None = None  # track last seen playing, to notice a new one
         self._tasks: dict[str, asyncio.Task] = {}  # running jobs only
-        self._repo_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
+        self._custom_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
 
     # ------------------------------------------------------------ for the routes
 
@@ -45,8 +45,8 @@ class Pipeline:
         tl = self.ensure(track_id)
         if tl is None:
             return None
-        if not self.settings.mock and self._repo_check_due(track_id, tl):
-            self._start(track_id, self._recheck_repo)
+        if not self.settings.mock and self._custom_check_due(track_id, tl):
+            self._start(track_id, self._recheck_custom)
         stages_done = tl["lyrics"]["status"] in DONE and tl["translation"]["status"] in DONE
         return {**tl, "done": stages_done and not self._busy(track_id)}
 
@@ -137,8 +137,8 @@ class Pipeline:
         """Forget the least recently used tracks, except ones a job is still writing into."""
         self.cache.trim(MAX_TRACKS, keep=self._busy)
         known = self.cache.ids() | self.seen.keys()
-        for tid in self._repo_checked.keys() - known:
-            del self._repo_checked[tid]
+        for tid in self._custom_checked.keys() - known:
+            del self._custom_checked[tid]
 
     def _queue_translation(self, track_id: str, tl: TrackLyrics) -> None:
         tl["translation"] = {"status": "pending"}
@@ -175,12 +175,12 @@ class Pipeline:
             return
         await self._use_lyrics(track_id, result, log)
 
-    async def _recheck_repo(self, track_id: str) -> None:
+    async def _recheck_custom(self, track_id: str) -> None:
         """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
-        self._repo_checked[track_id] = time.time()
+        self._custom_checked[track_id] = time.time()
         tl, log = self.cache[track_id], Log()
         repo = self.settings.lyrics_repo
-        if result := await fetch_repo(tl["track"], log, repo=repo, client=self.client):
+        if result := await fetch_custom(tl["track"], log, repo=repo, client=self.client):
             await self._use_lyrics(track_id, result, log)
 
     async def _use_lyrics(self, track_id: str, result: LyricsResult, log: Log) -> None:
@@ -229,12 +229,12 @@ class Pipeline:
             }
         self.cache.save(track_id)
 
-    def _repo_check_due(self, track_id: str, tl: TrackLyrics) -> bool:
+    def _custom_check_due(self, track_id: str, tl: TrackLyrics) -> bool:
         """Whether a song still lacking synced lyrics should look for a new lrc-lyrics file."""
         lyr = tl["lyrics"]
         unsynced = lyr["status"] == "ready" and not lyr.get("synced")
         return (unsynced or lyr["status"] == "not_found") and (
-            time.time() - self._repo_checked.get(track_id, 0) > REPO_RECHECK_S
+            time.time() - self._custom_checked.get(track_id, 0) > CUSTOM_RECHECK_S
         )
 
 

@@ -78,7 +78,7 @@ def test_translation_failure_exposes_debug_info(make, monkeypatch):
 
 def test_cached_plain_lyrics_pick_up_a_new_repo_file(make, monkeypatch):
     pipe, tid = make(mock=False), "spotify:track:plain"
-    monkeypatch.setattr(pl, "fetch_repo", lyrics_found)
+    monkeypatch.setattr(pl, "fetch_custom", lyrics_found)
     monkeypatch.setattr(pl.translate, "available", lambda _: False)
     lyrics = {"status": "ready", "synced": False, "lines": [{"t": None, "text": "hi"}]}
     pipe.cache.put(
@@ -95,16 +95,16 @@ def test_cached_plain_lyrics_pick_up_a_new_repo_file(make, monkeypatch):
     assert e["translation"]["status"] == "disabled"
 
 
-def test_repo_recheck_is_throttled_and_skips_synced_lyrics(make):
+def test_custom_recheck_is_throttled_and_skips_synced_lyrics(make):
     pipe = make()
     plain = {"track": {}, "lyrics": {"status": "ready", "synced": False}}
     synced = {"track": {}, "lyrics": {"status": "ready", "synced": True}}
     missing = {"track": {}, "lyrics": {"status": "not_found"}}
-    pipe._repo_checked["recent"] = time.time()
+    pipe._custom_checked["recent"] = time.time()
 
-    assert pipe._repo_check_due("a", plain) and pipe._repo_check_due("b", missing)
-    assert not pipe._repo_check_due("recent", plain)
-    assert not pipe._repo_check_due("d", synced)
+    assert pipe._custom_check_due("a", plain) and pipe._custom_check_due("b", missing)
+    assert not pipe._custom_check_due("recent", plain)
+    assert not pipe._custom_check_due("d", synced)
 
 
 def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):
@@ -155,7 +155,7 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
     async def play_all():
         for tid in ids:
             pipe.playing({"track": song(tid), "is_ad": False})
-            pipe._repo_checked[tid] = time.time()
+            pipe._custom_checked[tid] = time.time()
             pipe.ensure(tid)
             await pipe._tasks[tid]
             await asyncio.sleep(0)  # let the done callback run
@@ -164,7 +164,7 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
     asyncio.run(play_all())
     first = ids[0]
     assert pipe.cache.get(first) is None and first not in pipe.seen
-    assert set(pipe._repo_checked) == set(ids[1:])
+    assert set(pipe._custom_checked) == set(ids[1:])
 
     async def view_again():
         e = pipe.view(first)

@@ -246,7 +246,7 @@ classDiagram
         +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
         -_lookup(track_id)
-        -_recheck_repo(track_id)
+        -_recheck_custom(track_id)
         -_translate(track_id)
     }
     class LyricsCache {
@@ -260,7 +260,7 @@ classDiagram
     class lyrics {
         <<module>>
         +fetch_lyrics()
-        +fetch_repo()
+        +fetch_custom()
     }
     class translate {
         <<module>>
@@ -273,16 +273,16 @@ classDiagram
 
 The pipeline's state:
 
-| Name            | Type                         | Holds                                                         |
-|-----------------|------------------------------|---------------------------------------------------------------|
-| `cache`         | `LyricsCache`                | Recently used tracks' entries, mirroring the JSON cache       |
-| `seen`          | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now`, for lookups            |
-| `_tasks`        | `dict[str, asyncio.Task]`    | The running stage per track, at most one; dropped when done   |
-| `_repo_checked` | `dict[str, float]`           | When each song last looked for a new lrc-lyrics file          |
-| `current_id`    | `str \| None`                | The track last seen playing                                   |
+| Name              | Type                         | Holds                                                         |
+|-------------------|------------------------------|---------------------------------------------------------------|
+| `cache`           | `LyricsCache`                | Recently used tracks' entries, mirroring the JSON cache       |
+| `seen`            | `OrderedDict[str, Track]`    | Recent track metadata from `/api/now`, for lookups            |
+| `_tasks`          | `dict[str, asyncio.Task]`    | The running stage per track, at most one; dropped when done   |
+| `_custom_checked` | `dict[str, float]`           | When each song last looked for a new lrc-lyrics file          |
+| `current_id`      | `str \| None`                | The track last seen playing                                   |
 
 Memory stays bounded for the 256 MB Fly VM: the cache and `seen` each keep the
-`MAX_TRACKS` (300) most recently used tracks, and `_repo_checked` keeps only
+`MAX_TRACKS` (300) most recently used tracks, and `_custom_checked` keeps only
 tracks still in one of them. An evicted entry whose lyrics
 are ready reloads from disk on its next view; an unsaved one (`not_found`, `error`)
 is looked up again. Entries with a running job are never evicted, since the job
@@ -439,8 +439,8 @@ stateDiagram-v2
 the page's new stream starts over.
 
 When the page asks for a song whose lyrics are plain or weren't found,
-`Pipeline.view()` starts `_recheck_repo` in the background, at most once per
-`REPO_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
+`Pipeline.view()` starts `_recheck_custom` in the background, at most once per
+`CUSTOM_RECHECK_S` (10 minutes) per song. If lrc-lyrics now has the file, the synced
 lines replace the old ones and the song is translated again. `done` stays false
 while any job for the song runs, so the page's stream stays open and picks up the change.
 
