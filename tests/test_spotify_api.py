@@ -29,16 +29,3 @@ def test_concurrent_callers_refresh_once(monkeypatch):
 
     assert asyncio.run(run()) == ["new", "new"]
     assert refreshes == 1
-
-
-def test_relinked_track_keeps_the_requested_id():
-    item = {
-        "uri": "spotify:track:played",
-        "name": "Ce matin-là",
-        "artists": [{"name": "A"}],
-        "album": {"name": "B", "images": []},
-        "duration_ms": 1,
-        "linked_from": {"uri": "spotify:track:asked"},
-    }
-    t = spotify_api._track(item)
-    assert t["id"] == "spotify:track:played" and t["linked_id"] == "spotify:track:asked"

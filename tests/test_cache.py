@@ -49,7 +49,7 @@ def test_corrupt_file_is_a_miss(tmp_path):
 
 def test_entry_in_an_older_format_is_a_miss(tmp_path):
     old = entry("ready")
-    old["lyrics"]["source"] = "manual"  # pasted lyrics, which no longer exist
+    old["lyrics"]["status"] = "fetching"  # a status that no longer exists
     (tmp_path / "t.json").write_text(json.dumps(old))
     assert LyricsCache(tmp_path).load("t") is None
     assert not (tmp_path / "t.json").exists()

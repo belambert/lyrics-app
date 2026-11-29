@@ -17,10 +17,9 @@ import httpx
 from . import mock, translate
 from .cache import LyricsCache
 from .config import Settings
-from .lyrics import Log, fetch_custom, fetch_lyrics, finish, parse_lrc
+from .lyrics import Log, fetch_lyrics, finish, parse_lrc
 from .models import LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
-CUSTOM_RECHECK_S = 600  # how often a song without synced lyrics looks for a new lrc-lyrics file
 MAX_TRACKS = 300  # tracks kept in memory; the hosted VM has 256 MB
 
 DONE = {"ready", "skipped", "disabled", "error", "not_found"}
@@ -36,7 +35,6 @@ class Pipeline:
         self.seen: OrderedDict[str, Track] = OrderedDict()  # metadata from playback
         self.current_id: str | None = None  # track last seen playing, to notice a new one
         self._tasks: dict[str, asyncio.Task] = {}  # running jobs only
-        self._custom_checked: dict[str, float] = {}  # track_id -> when lrc-lyrics was last checked
 
     # ------------------------------------------------------------ for the routes
 
@@ -45,8 +43,6 @@ class Pipeline:
         tl = self.ensure(track_id)
         if tl is None:
             return None
-        if not self.settings.mock and self._custom_check_due(track_id, tl):
-            self._start(track_id, self._recheck_custom)
         stages_done = tl["lyrics"]["status"] in DONE and tl["translation"]["status"] in DONE
         return {**tl, "done": stages_done and not self._busy(track_id)}
 
@@ -136,9 +132,6 @@ class Pipeline:
     def _trim(self) -> None:
         """Forget the least recently used tracks, except ones a job is still writing into."""
         self.cache.trim(MAX_TRACKS, keep=self._busy)
-        known = self.cache.ids() | self.seen.keys()
-        for tid in self._custom_checked.keys() - known:
-            del self._custom_checked[tid]
 
     def _queue_translation(self, track_id: str, tl: TrackLyrics) -> None:
         tl["translation"] = {"status": "pending"}
@@ -159,9 +152,7 @@ class Pipeline:
                 finish(step, "found", "synced")
                 result = {"synced": True, "instrumental": False, "lines": parse_lrc(mock.LRC)}
             else:
-                result = await fetch_lyrics(
-                    tl["track"], log, repo=self.settings.lyrics_repo, client=self.client
-                )
+                result = await fetch_lyrics(tl["track"], log, client=self.client)
         except Exception as ex:
             error = f"{type(ex).__name__}: {ex}"
             for step in log.steps:  # several can be running at once
@@ -174,18 +165,6 @@ class Pipeline:
             tl["lyrics"] = {"status": "not_found", "steps": log.steps}
             tl["translation"] = {"status": "skipped"}
             return
-        await self._use_lyrics(track_id, result, log)
-
-    async def _recheck_custom(self, track_id: str) -> None:
-        """Swap in an lrc-lyrics file added since this song's lyrics were looked up."""
-        self._custom_checked[track_id] = time.time()
-        tl, log = self.cache[track_id], Log()
-        repo = self.settings.lyrics_repo
-        if result := await fetch_custom(tl["track"], log, repo=repo, client=self.client):
-            await self._use_lyrics(track_id, result, log)
-
-    async def _use_lyrics(self, track_id: str, result: LyricsResult, log: Log) -> None:
-        tl = self.cache[track_id]
         tl["lyrics"] = {"status": "ready", **result, "steps": log.steps}
         self.cache.save(track_id)
         await self._translate(track_id)
@@ -229,14 +208,6 @@ class Pipeline:
                 },
             }
         self.cache.save(track_id)
-
-    def _custom_check_due(self, track_id: str, tl: TrackLyrics) -> bool:
-        """Whether a song still lacking synced lyrics should look for a new lrc-lyrics file."""
-        lyr = tl["lyrics"]
-        unsynced = lyr["status"] == "ready" and not lyr.get("synced")
-        return (unsynced or lyr["status"] == "not_found") and (
-            time.time() - self._custom_checked.get(track_id, 0) > CUSTOM_RECHECK_S
-        )
 
 
 def _failed_stage(tl: TrackLyrics) -> str | None:

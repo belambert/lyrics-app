@@ -23,7 +23,3 @@ def test_variables_are_parsed():
     assert s.port == 8080 and s.cache_dir == Path("/data")
     assert s.redirect_uri == "https://lyrics.example/spotify/callback"
     assert s.spotify_client_id == "abc"
-
-
-def test_empty_lyrics_repo_turns_it_off():
-    assert Settings.from_env({"LYRICS_REPO": ""}).lyrics_repo == ""

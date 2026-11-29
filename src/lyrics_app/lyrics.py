@@ -1,7 +1,4 @@
-"""Fetches time-synced lyrics from LRCLIB (https://lrclib.net) and parses LRC.
-
-Checks a GitHub repo of our own LRC files first.
-"""
+"""Fetches time-synced lyrics from LRCLIB (https://lrclib.net) and parses LRC."""
 
 from __future__ import annotations
 
@@ -25,60 +22,14 @@ _ARTIST_SEP = re.compile(r"\s*(?:[,&/;]|\b(?:feat|ft)\.?\s|\bx\b)\s*", re.I)  # 
 
 
 async def fetch_lyrics(
-    track: Track, log: Log | None = None, *, repo: str, client: httpx.AsyncClient
+    track: Track, log: Log | None = None, *, client: httpx.AsyncClient
 ) -> LyricsResult | None:
-    """The track's lyrics, or None if not found.
+    """The best of all LRCLIB queries' results, or None if none fit.
 
-    `repo` on GitHub first (skipped if empty), then LRCLIB. Raises if LRCLIB is down, so an
-    outage isn't reported as 'not found'. Each attempt is added to `log` as it starts.
+    Raises if LRCLIB failed and nothing was found, so an outage isn't reported as 'not found'.
+    Each query is added to `log` as it starts.
     """
     log = log or Log()
-    return await fetch_custom(track, log, repo=repo, client=client) or await _fetch_lrclib(
-        track, log, client
-    )
-
-
-async def fetch_custom(
-    track: Track, log: Log, *, repo: str, client: httpx.AsyncClient
-) -> LyricsResult | None:
-    """Synced lyrics from `repo`'s lyrics/<spotify id>.lrc; None if absent or unreachable.
-
-    Tries the release that was asked for too, when Spotify played another.
-    """
-    if not repo:
-        return None
-    for id in (track.get("linked_id"), track.get("id")):
-        if id and id.startswith("spotify:track:"):
-            if result := await _fetch_custom_lrc(id, log, repo, client):
-                return result
-    return None
-
-
-async def _fetch_custom_lrc(
-    id: str, log: Log, repo: str, client: httpx.AsyncClient
-) -> LyricsResult | None:
-    path = f"lyrics/{id.removeprefix('spotify:track:')}.lrc"
-    step = log.attempt("GitHub", f"LRC file in {repo}", path)
-    try:
-        r = await client.get(f"https://raw.githubusercontent.com/{repo}/main/{path}")
-    except httpx.HTTPError as ex:  # GitHub being down shouldn't block LRCLIB
-        finish(step, "failed", f"unreachable ({type(ex).__name__})")
-        return None
-    if r.status_code != 200:
-        if r.status_code == 404:
-            finish(step, "missed", "no such file")
-        else:
-            finish(step, "failed", f"HTTP {r.status_code}")
-        return None
-    if not (lines := parse_lrc(r.text)):
-        finish(step, "missed", "file has no timed lines")
-        return None
-    finish(step, "found", f"{len(lines)} timed lines")
-    return {"synced": True, "instrumental": False, "lines": lines, "source": "github"}
-
-
-async def _fetch_lrclib(track: Track, log: Log, client: httpx.AsyncClient) -> LyricsResult | None:
-    """The best of all LRCLIB queries' results; raises if LRCLIB failed and nothing was found."""
     title = _clean_title(track["name"])
     queries: tuple[tuple[str, str, dict[str, Any]], ...] = (
         (

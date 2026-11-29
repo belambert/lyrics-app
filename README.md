@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
 - **Now playing:** the Spotify Web API, so it follows whatever's playing on any of your devices: phone, speaker or desktop app. It needs a one-time login (see below).
-- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), a repo of timings made for songs that LRCLIB doesn't have synced yet, then [LRCLIB](https://lrclib.net), free with no key. LRCLIB gets three queries at once (an exact match and two searches), and the app picks from all their results: one matching the song's title and artist, with timings, and closest in length. A song with only plain lyrics, or none, checks lrc-lyrics again when you open it (at most every 10 minutes), so a newly added file shows up without ↻ Refetch.
+- **Lyrics:** [LRCLIB](https://lrclib.net), free with no key. LRCLIB gets three queries at once (an exact match and two searches), and the app picks from all their results: one matching the song's title and artist, with timings, and closest in length.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default). Results are cached in `cache/`, so replays are free.
 
 ## Setup
@@ -84,7 +84,7 @@ App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token. To 
 - **Timing slider**, the − and + buttons, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Click or tap the value to reset it.
 - **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic. The model that made the translation is named under the lyrics and in the language badge's tooltip.
 - **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
-- A panel under the song title lists each lookup the app tried (the lrc-lyrics file on GitHub, then LRCLIB's exact match and two searches), with the file path or search terms it sent and whether it found lyrics. Each LRCLIB query shows how many results it returned, how many are synced, how many match the song's title and artist, and the closest length difference; expand it to see every result, with the one used marked ▶. It fills in as the lookup runs and stays up while the song plays. Click its heading to collapse it.
+- A panel under the song title lists each lookup the app tried (LRCLIB's exact match and two searches), with the search terms it sent and whether it found lyrics. Each LRCLIB query shows how many results it returned, how many are synced, how many match the song's title and artist, and the closest length difference; expand it to see every result, with the one used marked ▶. It fills in as the lookup runs and stays up while the song plays. Click its heading to collapse it.
 - If a translation fails, **Translation debugging details** appears above the lyrics. It shows the backend and model, plus each attempt's duration, finish reason, problem and raw reply. Auto-scroll pauses while it's open.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
 - On a phone, the screen stays on while a song is playing. This needs HTTPS (or `localhost`), so it works on the hosted app but not over plain `http://` on your Wi-Fi.
@@ -111,6 +111,5 @@ Tests run in mock mode, so they don't need Spotify, a translation backend or a `
 | `PUBLIC_URL` | none | The app's public address when hosted, e.g. `https://lyrics.fly.dev`; requires `PASSWORD` |
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
-| `LYRICS_REPO` | `belambert/lrc-lyrics` | GitHub repo checked first for `lyrics/<spotify track id>.lrc`; set it empty to skip |
 
 Lyrics are copyrighted, so keep this for personal use.

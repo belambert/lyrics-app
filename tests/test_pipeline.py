@@ -1,5 +1,4 @@
 import asyncio
-import time
 
 import httpx
 import pytest
@@ -33,14 +32,14 @@ def make(tmp_path):
     return make
 
 
-async def lyrics_found(track, log, repo, client):
+async def lyrics_found(track, log, client):
     return {"synced": True, "instrumental": False, "lines": [{"t": 0, "text": "hola"}]}
 
 
 def test_lookup_steps_are_visible_while_running_and_kept(make, monkeypatch):
     pipe, seen = make(mock=False), []
 
-    async def fetch(track, log, repo, client):
+    async def fetch(track, log, client):
         log.attempt("LRCLIB", "exact match", "q: x")
         seen.extend(pipe.cache["steps"]["lyrics"]["steps"])
         raise RuntimeError("down")
@@ -74,37 +73,6 @@ def test_translation_failure_exposes_debug_info(make, monkeypatch):
     assert t["status"] == "error" and t["error"] == "ValueError: unusable"
     assert t["debug"]["lines"] == 1
     assert t["debug"]["attempts"][0]["response"] == "nope"
-
-
-def test_cached_plain_lyrics_pick_up_a_new_repo_file(make, monkeypatch):
-    pipe, tid = make(mock=False), "spotify:track:plain"
-    monkeypatch.setattr(pl, "fetch_custom", lyrics_found)
-    monkeypatch.setattr(pl.translate, "available", lambda _: False)
-    lyrics = {"status": "ready", "synced": False, "lines": [{"t": None, "text": "hi"}]}
-    pipe.cache.put(
-        tid, {"track": {"id": tid}, "lyrics": lyrics, "translation": {"status": "skipped"}}
-    )
-
-    async def go():
-        assert not pipe.view(tid)["done"]  # still checking
-        await pipe._tasks[tid]
-        return pipe.view(tid)
-
-    e = asyncio.run(go())
-    assert e["done"] and e["lyrics"]["synced"]
-    assert e["translation"]["status"] == "disabled"
-
-
-def test_custom_recheck_is_throttled_and_skips_synced_lyrics(make):
-    pipe = make()
-    plain = {"track": {}, "lyrics": {"status": "ready", "synced": False}}
-    synced = {"track": {}, "lyrics": {"status": "ready", "synced": True}}
-    missing = {"track": {}, "lyrics": {"status": "not_found"}}
-    pipe._custom_checked["recent"] = time.time()
-
-    assert pipe._custom_check_due("a", plain) and pipe._custom_check_due("b", missing)
-    assert not pipe._custom_check_due("recent", plain)
-    assert not pipe._custom_check_due("d", synced)
 
 
 def test_refetch_during_a_translation_starts_a_fresh_lookup(make, monkeypatch):
@@ -155,7 +123,6 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
     async def play_all():
         for tid in ids:
             pipe.playing({"track": song(tid), "is_ad": False})
-            pipe._custom_checked[tid] = time.time()
             pipe.ensure(tid)
             await pipe._tasks[tid]
             await asyncio.sleep(0)  # let the done callback run
@@ -164,7 +131,6 @@ def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):
     asyncio.run(play_all())
     first = ids[0]
     assert pipe.cache.get(first) is None and first not in pipe.seen
-    assert set(pipe._custom_checked) == set(ids[1:])
 
     async def view_again():
         e = pipe.view(first)
