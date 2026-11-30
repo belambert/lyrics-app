@@ -1,6 +1,11 @@
-from urllib.parse import parse_qs, urlsplit
+import asyncio
+import json
+
+import httpx
+import pytest
 
 from lyrics_app import flag
+from lyrics_app.config import Settings
 
 TRACK = {
     "id": "spotify:track:abc",
@@ -10,6 +15,7 @@ TRACK = {
     "duration_ms": 183_250,
     "artwork_url": None,
 }
+SETTINGS = Settings(flag_email="me@example.com", resend_api_key="re_test")
 
 
 def result(id: int, match=True, synced=True, diff=0.0, chosen=False) -> dict:
@@ -36,7 +42,7 @@ def entry() -> dict:
         "outcome": "found",
         "detail": "picked LRCLIB #2, synced",
         "results": [result(1, match=False), result(2, diff=-0.25, chosen=True), result(3, diff=3)]
-        + [result(i, synced=False) for i in range(4, 9)],
+        + [result(i, synced=False) for i in range(4, 6)],
     }
     lyrics = {
         "status": "ready",
@@ -55,7 +61,6 @@ PAGE = flag.PageState(65_000, -300, 1, True, False, "TestBrowser/1.0")
 
 def test_report_has_the_debugging_details():
     body = flag.report(entry(), PAGE, "https://lyrics.example")
-    assert body.startswith("What's wrong:\n")
     for want in [
         "Track: Song — Artist (Album), 3:03.250",
         "Lyrics: synced, 2 lines",
@@ -65,23 +70,43 @@ def test_report_has_the_debugging_details():
         "Translation: error (ValueError: bad reply)",
         "Shown: translation on, romanization off",
         "Browser: TestBrowser/1.0",
+        "Server: https://lyrics.example",
         "✓ LRCLIB · keyword search — picked LRCLIB #2, synced",
-        "8 results, 3 synced, 7 match",
+        "5 results, 3 synced, 4 match",
     ]:
         assert want in body, want
 
 
-def test_report_lists_only_the_top_results_ranked():
+def test_report_lists_every_result_ranked():
     body = flag.report(entry(), PAGE, "")
     listed = [l.split()[0] for l in body.splitlines() if l.strip().startswith("#")]
-    assert listed == ["#2", "#3", "#4"]  # matched and synced first, then by length
+    assert listed == ["#2", "#3", "#4", "#5", "#1"]  # match, then timings, then length
     assert "#2 Song — Artist · synced · match · −0.250s  ← picked" in body
 
 
-def test_mailto_addresses_and_encodes_the_email():
-    link = flag.mailto("me@example.com", entry(), PAGE, "")
-    parts = urlsplit(link)
-    assert parts.scheme == "mailto" and parts.path == "me@example.com"
-    q = parse_qs(parts.query)
-    assert q["subject"] == ["Lyrics flag: Song — Artist"]
-    assert q["body"] == [flag.report(entry(), PAGE, "")]
+def resend(response: httpx.Response, sent: list[httpx.Request]) -> httpx.AsyncClient:
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.append(req)
+        return response
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def test_send_posts_the_report_to_resend():
+    sent: list[httpx.Request] = []
+    client = resend(httpx.Response(200, json={"id": "e1"}), sent)
+
+    asyncio.run(flag.send(SETTINGS, client, entry(), PAGE))
+    [req] = sent
+    assert str(req.url) == flag.RESEND_URL
+    assert req.headers["Authorization"] == "Bearer re_test"
+    email = json.loads(req.content)
+    assert email["to"] == ["me@example.com"] and email["from"] == SETTINGS.flag_from
+    assert email["subject"] == "Lyrics flag: Song — Artist"
+    assert email["text"] == flag.report(entry(), PAGE, SETTINGS.base_url)
+
+
+def test_send_raises_when_resend_refuses():
+    client = resend(httpx.Response(403, json={"message": "domain not verified"}), [])
+    with pytest.raises(RuntimeError, match="Resend: domain not verified"):
+        asyncio.run(flag.send(SETTINGS, client, entry(), PAGE))

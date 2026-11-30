@@ -49,16 +49,27 @@ $("refresh").addEventListener("click", async () => {
   loadLyrics(id);
 });
 
-// Open a pre-filled email to whoever runs the server, with what's needed to debug this song
-$("flag").addEventListener("click", async () => {
-  if (!S.trackId) return;
-  const q = new URLSearchParams({
-    id: S.trackId, position_ms: Math.round(position()), offset_ms: S.offset, line: S.active,
-    translation: $("show-trans").checked, romanization: $("show-roman").checked,
-  });
-  const r = await fetch(`/api/flag?${q}`);
-  if (!r.ok) return alert(`Couldn’t flag this song: ${(await r.json()).detail}`);
-  location.href = (await r.json()).mailto;
+// The server emails whoever runs it what's needed to debug this song; the button just confirms
+const flagBtn = $("flag");
+const flagIdle = { html: flagBtn.innerHTML, title: flagBtn.title };
+flagBtn.addEventListener("click", async () => {
+  if (!S.trackId || flagBtn.disabled) return;
+  flagBtn.disabled = true;
+  let error = "";
+  try {
+    const r = await fetch("/api/flag", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: S.trackId, position_ms: Math.round(position()), offset_ms: S.offset, line: S.active,
+        translation: $("show-trans").checked, romanization: $("show-roman").checked,
+      }),
+    });
+    if (!r.ok) error = (await r.json()).detail;
+  } catch (e) { error = String(e); }
+
+  flagBtn.innerHTML = error ? '✗<span class="lbl"> Not sent</span>' : '✓<span class="lbl"> Flagged</span>';
+  flagBtn.title = error ? `Couldn’t flag this song: ${error}` : "Sent";
+  setTimeout(() => { flagBtn.innerHTML = flagIdle.html; flagBtn.title = flagIdle.title; flagBtn.disabled = false; }, 3000);
 });
 
 // Click a line to jump there in the song

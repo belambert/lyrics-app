@@ -79,7 +79,7 @@ flowchart LR
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
 | `player.py`      | The `Player` protocol (`now_playing()`, `seek()`) and `WebApiPlayer`                   |
-| `flag.py`        | The ⚑ Flag email: a `mailto:` link to `FLAG_EMAIL` with a song's debugging details     |
+| `flag.py`        | The ⚑ Flag report: a song's debugging details, emailed to `FLAG_EMAIL` via Resend      |
 | `static/*.js`    | The page, as native ES modules (see below)                                             |
 
 The page loads `static/app.js` with `<script type="module">`; it imports the rest,

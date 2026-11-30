@@ -9,6 +9,6 @@ import "./controls.js";
 import { pollNow } from "./poll.js";
 import { S } from "./state.js";
 
-// before the first poll, so the first render already knows whether to show debugging details
-try { S.debug = (await (await fetch("/api/config")).json()).debug; } catch {}
+// before the first poll, so the first render already knows what to show
+try { ({ debug: S.debug, can_flag: S.canFlag } = await (await fetch("/api/config")).json()); } catch {}
 pollNow();

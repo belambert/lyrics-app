@@ -27,7 +27,14 @@ class Settings:
     openrouter_model: str = "z-ai/glm-5.3"
     target_language: str = "English"
     debug: bool = False  # shows the lookup panel and translation debugging details on the page
-    flag_email: str = ""  # where the page's ⚑ Flag button addresses its email; empty hides it
+    flag_email: str = ""  # where ⚑ Flag reports go; with resend_api_key, shows the button
+    resend_api_key: str = ""
+    # Resend's shared test sender, which only delivers to the account's own address
+    flag_from: str = "Lyrics <onboarding@resend.dev>"
+
+    @property
+    def can_flag(self) -> bool:
+        return bool(self.flag_email and self.resend_api_key)
 
     @property
     def base_url(self) -> str:
@@ -59,6 +66,8 @@ class Settings:
             target_language=get("TARGET_LANGUAGE", d.target_language),
             debug=env.get("DEBUG") == "1",
             flag_email=get("FLAG_EMAIL", "").strip(),
+            resend_api_key=get("RESEND_API_KEY", "").strip(),
+            flag_from=get("FLAG_FROM", d.flag_from).strip(),
         )
 
 

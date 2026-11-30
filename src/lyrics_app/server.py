@@ -116,7 +116,7 @@ def _cross_site(request: Request) -> bool:
 @app.get("/api/config")
 async def page_config() -> dict[str, bool]:
     """Settings the page needs once, as it loads."""
-    return {"debug": settings.debug}
+    return {"debug": settings.debug, "can_flag": settings.can_flag}
 
 
 @app.get("/api/now")
@@ -124,7 +124,7 @@ async def now() -> dict[str, Any]:
     info = await player.now_playing()
     pipeline.playing(info)
     # the page's clock (say, a phone's) may disagree with ours; this lets it convert sampled_at
-    return {**info, "server_time": time.time() * 1000, "can_flag": bool(settings.flag_email)}
+    return {**info, "server_time": time.time() * 1000}
 
 
 @app.get("/api/lyrics")
@@ -163,24 +163,31 @@ async def refresh(id: str) -> dict[str, bool]:
     return {"ok": True}
 
 
-@app.get("/api/flag")
-async def flag_track(
-    id: str,
-    request: Request,
-    position_ms: int = 0,
-    offset_ms: int = 0,
-    line: int = -1,
-    translation: bool = True,
-    romanization: bool = True,
-) -> dict[str, str]:
-    """A mailto link reporting this track's lyrics as wrong, with what's needed to debug it."""
-    if not settings.flag_email:
-        raise HTTPException(404, "Set FLAG_EMAIL to turn on flagging.")
-    if (tl := pipeline.ensure(id)) is None:
+class Flag(BaseModel):
+    id: str
+    position_ms: int = 0
+    offset_ms: int = 0
+    line: int = -1
+    translation: bool = True
+    romanization: bool = True
+
+
+@app.post("/api/flag")
+async def flag_track(body: Flag, request: Request) -> dict[str, bool]:
+    """Email FLAG_EMAIL that this track's lyrics look wrong, with what's needed to debug it."""
+    if not settings.can_flag:
+        raise HTTPException(404, "Set FLAG_EMAIL and RESEND_API_KEY to turn on flagging.")
+    if (tl := pipeline.ensure(body.id)) is None:
         raise HTTPException(404, "Unknown track; it must be playing first.")
     ua = request.headers.get("user-agent", "")
-    page = flag.PageState(position_ms, offset_ms, line, translation, romanization, ua)
-    return {"mailto": flag.mailto(settings.flag_email, tl, page, settings.base_url)}
+    page = flag.PageState(
+        body.position_ms, body.offset_ms, body.line, body.translation, body.romanization, ua
+    )
+    try:
+        await flag.send(settings, pipeline.client, tl, page)
+    except (httpx.HTTPError, RuntimeError) as ex:  # unreachable, or Resend refused it
+        raise HTTPException(502, str(ex) or type(ex).__name__)
+    return {"ok": True}
 
 
 class Seek(BaseModel):

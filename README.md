@@ -84,7 +84,7 @@ App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token. To 
 - **Timing slider**, the − and + buttons, or the `[` and `]` keys: fix lyrics that run early or late. Positive values move the highlight earlier. The setting is saved per song. Click or tap the value to reset it.
 - **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic. The model that made the translation is named under the lyrics and in the language badge's tooltip.
 - **↻ Refetch** clears the cached result for the song and looks it up again, for when the lyrics are wrong.
-- **⚑ Flag** opens an email in your mail app, addressed to `FLAG_EMAIL`, with room for a note and the song's debugging details: the track, the LRCLIB match, where playback was and which line was highlighted, the timing offset, the translation status, and each lookup query with its top results. The button only appears when `FLAG_EMAIL` is set.
+- **⚑ Flag** reports the lyrics as wrong. The server emails `FLAG_EMAIL` the song's debugging details through [Resend](https://resend.com): the track, the LRCLIB match, where playback was and which line was highlighted, the timing offset, the translation status, and each lookup query with all its results. The button just shows ✓ Flagged, or ✗ Not sent with the reason in its tooltip. It only appears when `FLAG_EMAIL` and `RESEND_API_KEY` are set.
 - With `DEBUG=1`, a panel under the song title lists each lookup the app tried (LRCLIB's exact match and two searches), with the search terms it sent and whether it found lyrics. Each LRCLIB query shows how many results it returned, how many are synced, how many match the song's title and artist, and the closest length difference; expand it to see every result, with the one used marked ▶. It fills in as the lookup runs and stays up while the song plays. Click its heading to collapse it.
 - With `DEBUG=1`, if a translation fails, **Translation debugging details** appears above the lyrics. It shows the backend and model, plus each attempt's duration, finish reason, problem and raw reply. Auto-scroll pauses while it's open.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
@@ -113,6 +113,8 @@ Tests run in mock mode, so they don't need Spotify, a translation backend or a `
 | `NO_BROWSER` | unset | Set to `1` to skip opening the browser on start |
 | `DEBUG` | unset | Set to `1` to show the lookup panel and translation debugging details on the page |
 | `CACHE_DIR` | `./cache` | Where saved lyrics and translations go |
-| `FLAG_EMAIL` | none | Shows the ⚑ Flag button, which emails this address a song's debugging details |
+| `FLAG_EMAIL` | none | Where ⚑ Flag reports go; with `RESEND_API_KEY`, shows the button |
+| `RESEND_API_KEY` | none | A [Resend](https://resend.com) API key, for sending ⚑ Flag reports |
+| `FLAG_FROM` | `Lyrics <onboarding@resend.dev>` | The reports' sender. Resend's default test sender only delivers to your own Resend account's address; to send elsewhere, use an address on a domain you've verified in Resend |
 
 Lyrics are copyrighted, so keep this for personal use.

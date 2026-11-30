@@ -1,13 +1,17 @@
-"""Flagging a song: a pre-filled email with what's needed to see why its lyrics are off."""
+"""Flagging a song: the server emails what's needed to see why its lyrics are off."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import quote
+from typing import Any
 
+import httpx
+
+from .config import Settings
 from .models import Candidate, Lyrics, Step, TrackLyrics, Translation
 
-TOP_RESULTS = 3  # per lookup step; mail apps cut off long mailto links
+RESEND_URL = "https://api.resend.com/emails"
+RESEND_TIMEOUT_S = 20
 
 
 @dataclass(frozen=True)
@@ -22,21 +26,34 @@ class PageState:
     user_agent: str
 
 
-def mailto(to: str, tl: TrackLyrics, page: PageState, sent_from: str) -> str:
+async def send(s: Settings, client: httpx.AsyncClient, tl: TrackLyrics, page: PageState) -> None:
+    """Email the report to FLAG_EMAIL through Resend; raises if it can't be sent."""
+    r = await client.post(
+        RESEND_URL,
+        headers={"Authorization": f"Bearer {s.resend_api_key}"},
+        json=email(s, tl, page),
+        timeout=RESEND_TIMEOUT_S,
+    )
+    if r.is_error:
+        detail = r.json().get("message") if "json" in r.headers.get("content-type", "") else r.text
+        raise RuntimeError(f"Resend: {detail or r.status_code}")
+
+
+def email(s: Settings, tl: TrackLyrics, page: PageState) -> dict[str, Any]:
     t = tl["track"]
-    subject = f"Lyrics flag: {t['name']} — {t['artist']}"
-    return f"mailto:{quote(to, safe='@')}?subject={quote(subject)}&body={quote(report(tl, page, sent_from))}"
+    return {
+        "from": s.flag_from,
+        "to": [s.flag_email],
+        "subject": f"Lyrics flag: {t['name']} — {t['artist']}",
+        "text": report(tl, page, s.base_url),
+    }
 
 
 def report(tl: TrackLyrics, page: PageState, sent_from: str) -> str:
-    """The email body: room for a note, then the debugging details as plain text."""
+    """The debugging details as plain text."""
     t, lyr, tr = tl["track"], tl["lyrics"], tl["translation"]
     lines = lyr.get("lines", [])
     out = [
-        "What's wrong:",
-        "",
-        "",
-        "--- debugging info ---",
         f"Track: {t['name']} — {t['artist']} ({t['album']}), {_clock(t['duration_ms'])}",
         f"Spotify: {t['id']}",
         f"Lyrics: {_lyrics(lyr)}",
@@ -71,7 +88,7 @@ def _step(s: Step) -> list[str]:
         synced, match = sum(r["synced"] for r in rs), sum(r["match"] for r in rs)
         plural = "" if len(rs) == 1 else "s"
         lines.append(f"    {len(rs)} result{plural}, {synced} synced, {match} match")
-        lines += [f"    {_candidate(r)}" for r in sorted(rs, key=_rank)[:TOP_RESULTS]]
+        lines += [f"    {_candidate(r)}" for r in sorted(rs, key=_rank)]
     return lines
 
 
