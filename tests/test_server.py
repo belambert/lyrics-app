@@ -26,6 +26,12 @@ def test_now_reports_the_playing_track(client):
     assert "server_time" in info
 
 
+def test_config_tells_the_page_whether_to_debug(client, monkeypatch):
+    assert client.get("/api/config").json() == {"debug": False}
+    use(monkeypatch, debug=True)
+    assert client.get("/api/config").json() == {"debug": True}
+
+
 def test_lyrics_load_for_the_playing_track(client):
     client.get("/api/now")
     deadline = time.time() + 5

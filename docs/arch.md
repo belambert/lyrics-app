@@ -409,6 +409,10 @@ Translation sends only non-blank lines, numbered, in one prompt. A reply is
 rejected if it isn't JSON, has the wrong number of lines, or is all blank; one
 retry follows, and every attempt is recorded for the debugging panel.
 
+The lookup steps and translation attempts are always kept in the entry, but the page
+only shows the lookup panel and the translation debugging panel when the server runs
+with `DEBUG=1`; it reads that once from `/api/config` as it loads.
+
 ### Status Lifecycle
 
 `TrackLyrics.lyrics.status`:
