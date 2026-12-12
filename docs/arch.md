@@ -171,6 +171,7 @@ classDiagram
         album: str
         duration_ms: int
         artwork_url: str | None
+        isrc: str  "identifies the recording"
         linked_id: str  "release asked for, if another played"
     }
     class NowPlaying {
@@ -399,7 +400,7 @@ The lookup chain, `lyrics.fetch_custom` and then `lyrics.fetch_lyrics`:
 
 ```mermaid
 flowchart TD
-    G["GET lrc-lyrics/main/lyrics/&lt;track id&gt;.lrc from GitHub<br/>(the linked id, then the played one)"]
+    G["GET from lrc-lyrics on GitHub, in turn:<br/>lyrics/isrc/&lt;isrc&gt;.lrc<br/>lyrics/spotify/&lt;linked id&gt;.lrc<br/>lyrics/spotify/&lt;track id&gt;.lrc"]
     G -- "has timed lines" --> R1[synced]
     G -- "no file or an error" --> X["LRCLIB, all at once: /get (exact: title, artist,<br/>album, duration), /search by title and artist,<br/>/search by keywords"]
     X --> P["pool the results; drop any over 15 s off;<br/>rank: title and artist match, then timings,<br/>then closest length"]
