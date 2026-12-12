@@ -51,7 +51,7 @@ $("refresh").addEventListener("click", async () => {
 
 // The server emails whoever runs it what's needed to debug this song; the button just confirms
 const flagBtn = $("flag");
-const flagIdle = { html: flagBtn.innerHTML, title: flagBtn.title };
+const flagIdle = { icon: flagBtn.textContent, title: flagBtn.title };
 flagBtn.addEventListener("click", async () => {
   if (!S.trackId || flagBtn.disabled) return;
   flagBtn.disabled = true;
@@ -67,9 +67,9 @@ flagBtn.addEventListener("click", async () => {
     if (!r.ok) error = (await r.json()).detail;
   } catch (e) { error = String(e); }
 
-  flagBtn.innerHTML = error ? '✗<span class="lbl"> Not sent</span>' : '✓<span class="lbl"> Flagged</span>';
-  flagBtn.title = error ? `Couldn’t flag this song: ${error}` : "Sent";
-  setTimeout(() => { flagBtn.innerHTML = flagIdle.html; flagBtn.title = flagIdle.title; flagBtn.disabled = false; }, 3000);
+  flagBtn.textContent = error ? "✗" : "✓";
+  flagBtn.title = error ? `Couldn’t flag this song: ${error}` : "Flagged";
+  setTimeout(() => { flagBtn.textContent = flagIdle.icon; flagBtn.title = flagIdle.title; flagBtn.disabled = false; }, 3000);
 });
 
 // Click a line to jump there in the song
