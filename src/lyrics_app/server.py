@@ -30,7 +30,7 @@ from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import config, spotify_api, translate
+from . import config, flag, spotify_api, translate
 from .cache import LyricsCache
 from .config import USER_AGENT, Settings
 from .mock import MockPlayer
@@ -116,7 +116,7 @@ def _cross_site(request: Request) -> bool:
 @app.get("/api/config")
 async def page_config() -> dict[str, bool]:
     """Settings the page needs once, as it loads."""
-    return {"debug": settings.debug}
+    return {"debug": settings.debug, "can_flag": settings.can_flag}
 
 
 @app.get("/api/now")
@@ -160,6 +160,33 @@ async def lyrics_events(
 async def refresh(id: str) -> dict[str, bool]:
     """Forget the cached result for a track and fetch again (e.g. wrong match)."""
     pipeline.refetch(id)
+    return {"ok": True}
+
+
+class Flag(BaseModel):
+    id: str
+    position_ms: int = 0
+    offset_ms: int = 0
+    line: int = -1
+    translation: bool = True
+    romanization: bool = True
+
+
+@app.post("/api/flag")
+async def flag_track(body: Flag, request: Request) -> dict[str, bool]:
+    """Email FLAG_EMAIL that this track's lyrics look wrong, with what's needed to debug it."""
+    if not settings.can_flag:
+        raise HTTPException(404, "Set FLAG_EMAIL and RESEND_API_KEY to turn on flagging.")
+    if (tl := pipeline.ensure(body.id)) is None:
+        raise HTTPException(404, "Unknown track; it must be playing first.")
+    ua = request.headers.get("user-agent", "")
+    page = flag.PageState(
+        body.position_ms, body.offset_ms, body.line, body.translation, body.romanization, ua
+    )
+    try:
+        await flag.send(settings, pipeline.client, tl, page)
+    except (httpx.HTTPError, RuntimeError) as ex:  # unreachable, or Resend refused it
+        raise HTTPException(502, str(ex) or type(ex).__name__)
     return {"ok": True}
 
 

@@ -1,8 +1,9 @@
-// User input: timing offset, toggles, refetch, seeking by click and manual scroll.
+// User input: timing offset, toggles, refetch, flag, seeking by click and manual scroll.
 
 import { $, MANUAL_SCROLL_MS, OFFSET_STEP_MS, S, store } from "./state.js";
 import { autoScroll, clearLyrics, linesEl, scrollToActive, scroller, showMessage, syncOffsetUI, tick } from "./render.js";
 import { loadLyrics } from "./poll.js";
+import { position } from "./timing.js";
 
 function setOffset(v) {
   S.offset = Math.max(-3000, Math.min(3000, Math.round(v)));
@@ -46,6 +47,29 @@ $("refresh").addEventListener("click", async () => {
   clearLyrics();
   showMessage("Finding lyrics…");
   loadLyrics(id);
+});
+
+// The server emails whoever runs it what's needed to debug this song; the button just confirms
+const flagBtn = $("flag");
+const flagIdle = { html: flagBtn.innerHTML, title: flagBtn.title };
+flagBtn.addEventListener("click", async () => {
+  if (!S.trackId || flagBtn.disabled) return;
+  flagBtn.disabled = true;
+  let error = "";
+  try {
+    const r = await fetch("/api/flag", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: S.trackId, position_ms: Math.round(position()), offset_ms: S.offset, line: S.active,
+        translation: $("show-trans").checked, romanization: $("show-roman").checked,
+      }),
+    });
+    if (!r.ok) error = (await r.json()).detail;
+  } catch (e) { error = String(e); }
+
+  flagBtn.innerHTML = error ? '✗<span class="lbl"> Not sent</span>' : '✓<span class="lbl"> Flagged</span>';
+  flagBtn.title = error ? `Couldn’t flag this song: ${error}` : "Sent";
+  setTimeout(() => { flagBtn.innerHTML = flagIdle.html; flagBtn.title = flagIdle.title; flagBtn.disabled = false; }, 3000);
 });
 
 // Click a line to jump there in the song

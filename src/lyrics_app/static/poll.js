@@ -40,6 +40,7 @@ function handleOffline() {
 }
 
 function handleNow(info) {
+  $("flag").hidden = !(S.canFlag && info.track && !info.is_ad);
   switch (info.state) {
     case "stopped": return idle("Nothing playing", "Press play in Spotify.");
     case "error": return idle("Couldn’t read Spotify", info.error);

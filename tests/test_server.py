@@ -27,9 +27,9 @@ def test_now_reports_the_playing_track(client):
 
 
 def test_config_tells_the_page_whether_to_debug(client, monkeypatch):
-    assert client.get("/api/config").json() == {"debug": False}
+    assert client.get("/api/config").json()["debug"] is False
     use(monkeypatch, debug=True)
-    assert client.get("/api/config").json() == {"debug": True}
+    assert client.get("/api/config").json()["debug"] is True
 
 
 def test_lyrics_load_for_the_playing_track(client):
@@ -44,6 +44,43 @@ def test_lyrics_load_for_the_playing_track(client):
 
 def test_unknown_track_is_404(client):
     assert client.get("/api/lyrics", params={"id": "nope"}).status_code == 404
+
+
+def test_flag_is_off_until_set_up(client):
+    assert client.get("/api/config").json()["can_flag"] is False
+    assert client.post("/api/flag", json={"id": "mock:track:1"}).status_code == 404
+
+
+def test_flag_sends_the_report(client, monkeypatch):
+    use(monkeypatch, flag_email="me@example.com", resend_api_key="re_test")
+    sent = []
+
+    async def send(s, http, tl, page):
+        sent.append((tl["track"]["id"], page))
+
+    monkeypatch.setattr(server.flag, "send", send)
+    assert client.get("/api/config").json()["can_flag"] is True
+    client.get("/api/now")
+
+    body = {"id": "mock:track:1", "position_ms": 5000, "line": 0, "romanization": False}
+    r = client.post("/api/flag", json=body, headers={"User-Agent": "Tester"})
+    assert r.json() == {"ok": True}
+    [(tid, page)] = sent
+    assert tid == "mock:track:1" and page.position_ms == 5000 and page.line == 0
+    assert page.user_agent == "Tester" and not page.romanization
+    assert client.post("/api/flag", json={"id": "nope"}).status_code == 404
+
+
+def test_flag_reports_a_failed_send(client, monkeypatch):
+    use(monkeypatch, flag_email="me@example.com", resend_api_key="re_test")
+
+    async def send(s, http, tl, page):
+        raise RuntimeError("Resend: bad key")
+
+    monkeypatch.setattr(server.flag, "send", send)
+    client.get("/api/now")
+    r = client.post("/api/flag", json={"id": "mock:track:1"})
+    assert r.status_code == 502 and "Resend: bad key" in r.json()["detail"]
 
 
 def test_password(client, monkeypatch):
