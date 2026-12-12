@@ -11,7 +11,7 @@ import httpx
 
 from .models import Candidate, Line, LyricsResult, Step, Track
 
-CUSTOM_REPO = "belambert/lrc-lyrics"  # our own timings, as lyrics/<spotify track id>.lrc
+CUSTOM_REPO = "belambert/lrc-lyrics"  # our own timings
 LRCLIB = "https://lrclib.net/api"
 LRCLIB_TIMEOUT_S = 20
 MAX_DIFF_S = 15  # a result further off in length is usually another version, with other timings
@@ -24,15 +24,25 @@ _ARTIST_SEP = re.compile(r"\s*(?:[,&/;]|\b(?:feat|ft)\.?\s|\bx\b)\s*", re.I)  # 
 
 async def fetch_custom(track: Track, log: Log, *, client: httpx.AsyncClient) -> LyricsResult | None:
     """Our own synced lyrics for the track; None if there's no file or GitHub can't be reached."""
-    # files can be named for the release that was asked for, when Spotify plays another
-    for uri in filter(None, (track.get("linked_id"), track["id"])):
-        if uri.startswith("spotify:track:") and (lines := await _custom_lines(uri, log, client)):
+    for path in _custom_paths(track):
+        if lines := await _custom_lines(path, log, client):
             return {"synced": True, "instrumental": False, "lines": lines}
     return None
 
 
-async def _custom_lines(uri: str, log: Log, client: httpx.AsyncClient) -> list[Line]:
-    path = f"lyrics/{uri.removeprefix('spotify:track:')}.lrc"
+def _custom_paths(track: Track) -> list[str]:
+    """Where the repo might have the track, best first."""
+    # a recording has one ISRC but a track ID per release, and Spotify's desktop app and
+    # Web API can report different ones for the same playback
+    paths = [f"lyrics/isrc/{isrc}.lrc"] if (isrc := track.get("isrc")) else []
+    uris = filter(None, (track.get("linked_id"), track["id"]))
+    prefix = "spotify:track:"
+    return paths + [
+        f"lyrics/spotify/{u.removeprefix(prefix)}.lrc" for u in uris if u.startswith(prefix)
+    ]
+
+
+async def _custom_lines(path: str, log: Log, client: httpx.AsyncClient) -> list[Line]:
     step = log.attempt("GitHub", CUSTOM_REPO, path)
     try:
         r = await client.get(f"https://raw.githubusercontent.com/{CUSTOM_REPO}/main/{path}")
