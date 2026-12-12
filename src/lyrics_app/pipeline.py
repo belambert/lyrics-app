@@ -17,7 +17,7 @@ import httpx
 from . import mock, translate
 from .cache import LyricsCache
 from .config import Settings
-from .lyrics import Log, fetch_lyrics, finish, parse_lrc
+from .lyrics import Log, fetch_custom, fetch_lyrics, finish, parse_lrc
 from .models import LyricsResult, NowPlaying, Track, TrackLyrics, TrackLyricsView
 
 MAX_TRACKS = 300  # tracks kept in memory; the hosted VM has 256 MB
@@ -47,14 +47,16 @@ class Pipeline:
         return {**tl, "done": stages_done and not self._busy(track_id)}
 
     def playing(self, info: NowPlaying) -> None:
-        """Note what's playing; a song that just started gets another go at a failed stage."""
+        """Note what's playing; a song that just started retries a failed stage or checks our repo."""
         t = info.get("track")
         if not t or info.get("is_ad"):
             return
         self._see(t)
         if t["id"] != self.current_id:
             self.current_id = t["id"]
+            self.ensure(t["id"])
             self.retry_failed(t["id"])
+            self._start(t["id"], self._check_custom)  # does nothing if a lookup is running
 
     def track(self, track_id: str) -> Track | None:
         """Metadata for a track that's been playing; None if never seen."""
@@ -152,7 +154,9 @@ class Pipeline:
                 finish(step, "found", "synced")
                 result = {"synced": True, "instrumental": False, "lines": parse_lrc(mock.LRC)}
             else:
-                result = await fetch_lyrics(tl["track"], log, client=self.client)
+                result = await fetch_custom(
+                    tl["track"], log, client=self.client
+                ) or await fetch_lyrics(tl["track"], log, client=self.client)
         except Exception as ex:
             error = f"{type(ex).__name__}: {ex}"
             for step in log.steps:  # several can be running at once
@@ -165,7 +169,20 @@ class Pipeline:
             tl["lyrics"] = {"status": "not_found", "steps": log.steps}
             tl["translation"] = {"status": "skipped"}
             return
+        await self._use_lyrics(track_id, result, log)
+
+    async def _check_custom(self, track_id: str) -> None:
+        """Swap in our own file if it was added or edited since the song was looked up."""
+        log = Log()
+        # playback's metadata, since an older cache file may lack linked_id
+        result = await fetch_custom(self.seen[track_id], log, client=self.client)
+        if result and result["lines"] != self.cache[track_id]["lyrics"].get("lines"):
+            await self._use_lyrics(track_id, result, log)
+
+    async def _use_lyrics(self, track_id: str, result: LyricsResult, log: Log) -> None:
+        tl = self.cache[track_id]
         tl["lyrics"] = {"status": "ready", **result, "steps": log.steps}
+        tl["translation"] = {"status": "pending"}  # any old one was for other lines
         self.cache.save(track_id)
         await self._translate(track_id)
 

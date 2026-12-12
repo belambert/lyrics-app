@@ -48,6 +48,44 @@ TRACK = {
 }
 
 
+def custom(track, handler) -> tuple[dict | None, list]:
+    log = lyrics.Log()
+    result = asyncio.run(lyrics.fetch_custom(track, log, client=mock_http(handler)))
+    return result, [(s["query"], s["outcome"], s["detail"]) for s in log.steps]
+
+
+def test_custom_tries_the_release_that_was_asked_for_first():
+    def handler(req: httpx.Request) -> httpx.Response:
+        assert str(req.url).startswith(
+            "https://raw.githubusercontent.com/belambert/lrc-lyrics/main/lyrics/"
+        )
+        if req.url.path.endswith("/abc123.lrc"):
+            return httpx.Response(200, text="[ti:Song]\n[00:02.00] hi")
+        return httpx.Response(404)
+
+    result, steps = custom({**TRACK, "linked_id": "spotify:track:asked"}, handler)
+    assert result == {"synced": True, "instrumental": False, "lines": [{"t": 2000, "text": "hi"}]}
+    assert steps == [
+        ("lyrics/asked.lrc", "missed", "no such file"),
+        ("lyrics/abc123.lrc", "found", "synced"),
+    ]
+
+
+def test_custom_failures_are_reported_not_raised():
+    def down(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down", request=req)
+
+    path = "lyrics/abc123.lrc"
+    assert custom(TRACK, down) == (None, [(path, "failed", "unreachable (ConnectError)")])
+    assert custom(TRACK, lambda _: httpx.Response(500)) == (None, [(path, "failed", "HTTP 500")])
+    untimed = custom(TRACK, lambda _: httpx.Response(200, text="hi"))
+    assert untimed == (None, [(path, "missed", "no timed lines in the file")])
+
+
+def test_custom_skips_non_spotify_ids():
+    assert custom({**TRACK, "id": "mock:track:1"}, lambda _: pytest.fail("queried")) == (None, [])
+
+
 def hit(id: int, title="Song", artist="Artist", synced=True, duration=180.0) -> dict:
     lrc = {"syncedLyrics": "[00:01.00] hi"} if synced else {"plainLyrics": "hi"}
     return {"id": id, "trackName": title, "artistName": artist, "duration": duration, **lrc}

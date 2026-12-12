@@ -48,6 +48,7 @@ flowchart LR
 
     subgraph External
         WEB["Spotify Web API"]
+        GH["GitHub raw<br/>belambert/lrc-lyrics"]
         LRC["LRCLIB"]
         OR["OpenRouter"]
     end
@@ -59,6 +60,7 @@ flowchart LR
     SAPI --> WEB
     SAPI <--> TOK
     PIP --> LYR
+    LYR --> GH
     LYR --> LRC
     PIP --> TR
     TR --> PR
@@ -74,7 +76,7 @@ flowchart LR
 | `pipeline.py`    | `Pipeline`: runs lookup then translation per track as jobs, and retries                |
 | `cache.py`       | `LyricsCache`: entries in memory, mirrored to `cache/*.json`                           |
 | `models.py`      | `TypedDict`s for tracks, entries and the API responses; `Literal` statuses             |
-| `lyrics.py`      | LRCLIB queries and ranking, LRC and plain-text parsing                                 |
+| `lyrics.py`      | lrc-lyrics files, LRCLIB queries and ranking, LRC and plain-text parsing               |
 | `mock.py`        | Mock mode (`LYRICS_MOCK=1`): `MockPlayer` plus placeholder lyrics and translation      |
 | `translate.py`   | Prompt rendering, OpenRouter calls, reply validation and retry                         |
 | `spotify_api.py` | PKCE login and token refresh, now playing, seek                                        |
@@ -103,7 +105,7 @@ client ID.
 
 As the app starts, `lifespan()` opens one `httpx.AsyncClient` for every outside
 service and builds the pipeline with it; the client is closed on shutdown. httpx
-keeps a connection pool per host, so the 2 s Spotify polls, LRCLIB and
+keeps a connection pool per host, so the 2 s Spotify polls, GitHub, LRCLIB and
 OpenRouter each reuse their connections. Each request sets its own timeout, from
 10 s for Spotify to 180 s for a translation. `lyrics.py` and `translate.py` take it
 as a `client` argument, and `spotify_api.use_http_client()` gives it to the Spotify
@@ -169,6 +171,7 @@ classDiagram
         album: str
         duration_ms: int
         artwork_url: str | None
+        linked_id: str  "release asked for, if another played"
     }
     class NowPlaying {
         state: playing | paused | stopped | error
@@ -255,6 +258,7 @@ classDiagram
         +ensure(track_id) TrackLyrics
         +retry_failed(track_id) bool
         -_lookup(track_id)
+        -_check_custom(track_id)
         -_translate(track_id)
     }
     class LyricsCache {
@@ -267,6 +271,7 @@ classDiagram
     }
     class lyrics {
         <<module>>
+        +fetch_custom()
         +fetch_lyrics()
     }
     class translate {
@@ -369,11 +374,11 @@ sequenceDiagram
         end
     else not cached
         S->>S: TrackLyrics(lyrics=loading, translation=pending)
-        S->>L: start _lookup job: fetch_lyrics(track, log)
+        S->>L: start _lookup job: fetch_custom, then fetch_lyrics
     end
     S-->>B: event: TrackLyrics, done=false
 
-    Note over L: LRCLIB: exact match and two searches at once
+    Note over L: lrc-lyrics on GitHub, then LRCLIB: exact match and two searches at once
     L-->>S: Lyrics or None
     S->>C: save (lyrics ready)
     S->>T: translate_lines(texts) (up to 2 model calls)
@@ -390,11 +395,13 @@ sequenceDiagram
     B->>B: close the stream
 ```
 
-The lookup chain in `lyrics.fetch_lyrics`:
+The lookup chain, `lyrics.fetch_custom` and then `lyrics.fetch_lyrics`:
 
 ```mermaid
 flowchart TD
-    A[fetch_lyrics] --> X["LRCLIB, all at once: /get (exact: title, artist,<br/>album, duration), /search by title and artist,<br/>/search by keywords"]
+    G["GET lrc-lyrics/main/lyrics/&lt;track id&gt;.lrc from GitHub<br/>(the linked id, then the played one)"]
+    G -- "has timed lines" --> R1[synced]
+    G -- "no file or an error" --> X["LRCLIB, all at once: /get (exact: title, artist,<br/>album, duration), /search by title and artist,<br/>/search by keywords"]
     X --> P["pool the results; drop any over 15 s off;<br/>rank: title and artist match, then timings,<br/>then closest length"]
     P -- best --> R2[synced, plain or instrumental]
     P -- none --> NF[None: status=not_found]
@@ -445,6 +452,12 @@ stateDiagram-v2
 
 `↻ Refetch` cancels any running job and deletes the entry and its cache file, so
 the page's new stream starts over.
+
+When a song starts and its lyrics are already saved, `Pipeline.playing()` starts
+`_check_custom` in the background, unless another job for the song is running. If
+lrc-lyrics has a file whose lines differ from the saved ones, it replaces them and the
+song is translated again. `done` stays false during the check, so the page's stream
+picks up the change.
 
 ### Deployment
 
