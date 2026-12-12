@@ -186,7 +186,7 @@ button {
 }
 button:hover { background: rgba(255, 255, 255, 0.12); }
 .actions { margin-left: auto; display: flex; gap: 8px; }
-.actions button { margin-left: 0; }
+.actions button { margin-left: 0; min-width: 42px; }  /* same width whichever icon shows */
 
 @media (max-width: 600px) {
   header, footer { padding-left: 16px; padding-right: 16px; }
@@ -212,7 +212,7 @@ button:hover { background: rgba(255, 255, 255, 0.12); }
   #lookup { width: calc(100% - 32px); }
   #lookup ol { max-height: 30vh; }
   footer { gap: 6px 12px; padding-top: 4px; padding-bottom: 8px; }
-  .offset > span, .actions .lbl { display: none; }
+  .offset > span { display: none; }
   .offset { gap: 6px; }
   .offset input { width: 90px; }
   .offset .step { padding: 4px 12px; }

@@ -50,7 +50,7 @@ function renderLyrics(entry) {
   if (L.status === "loading") return showMessage("Finding lyrics…");
   if (L.status === "not_found") {
     clearLyrics(); S.renderKey = key;
-    return showMessage("No lyrics found for this song", "Try ↻ Refetch later.");
+    return showMessage("No lyrics found for this song", "Try ↻ later.");
   }
   if (L.status === "error") { S.renderKey = key; return showMessage("Couldn’t load lyrics", L.error); }
   if (L.instrumental) return showMessage("♪ Instrumental ♪");
