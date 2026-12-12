@@ -61,7 +61,8 @@ def logged_in() -> bool:
 async def now_playing() -> NowPlaying | None:
     """What's playing on any of your devices, shaped like player.py's results. None if logged out."""
     started = time.time()
-    # with a market, the item is the release that actually plays in your country
+    # with a market, the item is the release that actually plays in your country, and
+    # linked_from names the one that was asked for
     r = await _call("GET", "/currently-playing", market="from_token")
     if r is None:
         return None
@@ -154,7 +155,7 @@ async def _call(method: str, path: str, **params: Any) -> httpx.Response | None:
 
 def _track(t: dict[str, Any]) -> Track:
     images = t["album"].get("images") or []
-    return {
+    track: Track = {
         "id": t["uri"],
         "name": t["name"],
         "artist": t["artists"][0]["name"] if t["artists"] else "",
@@ -162,6 +163,9 @@ def _track(t: dict[str, Any]) -> Track:
         "duration_ms": t["duration_ms"],
         "artwork_url": images[0]["url"] if images else None,
     }
+    if linked := t.get("linked_from"):
+        track["linked_id"] = linked["uri"]
+    return track
 
 
 async def _access_token() -> str | None:

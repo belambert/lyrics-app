@@ -45,7 +45,7 @@ def test_lookup_steps_are_visible_while_running_and_kept(make, monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr(pl, "fetch_lyrics", fetch)
-    entry = {"track": {}, "lyrics": {"status": "loading"}, "translation": {"status": "pending"}}
+    entry = {"track": song("steps"), "lyrics": {"status": "loading"}}
     pipe.cache.put("steps", entry)
 
     asyncio.run(pipe._lookup("steps"))
@@ -113,6 +113,46 @@ def test_new_song_retries_a_failed_stage(make):
     asyncio.run(go())
     assert pipe.cache[tid]["lyrics"]["status"] == "ready"
     assert pipe.current_id == tid
+
+
+@pytest.mark.parametrize("saved, translated", [("old", 1), ("hola", 0)])
+def test_starting_a_saved_song_swaps_in_a_changed_custom_file(make, monkeypatch, saved, translated):
+    calls = []
+
+    async def translate_lines(texts, *_):
+        calls.append(texts)
+        return {"translations": ["new"]}
+
+    pipe, tid = make(mock=False), "spotify:track:1"
+    monkeypatch.setattr(pl, "fetch_custom", lyrics_found)
+    monkeypatch.setattr(pl.translate, "available", lambda _: True)
+    monkeypatch.setattr(pl.translate, "translate_lines", translate_lines)
+    lyrics = {"status": "ready", "synced": True, "lines": [{"t": 0, "text": saved}]}
+    translation = {"status": "ready", "translations": ["saved"]}
+    pipe.cache.put(tid, {"track": song(tid), "lyrics": lyrics, "translation": translation})
+
+    async def go():
+        pipe.playing({"track": song(tid), "is_ad": False})
+        assert not pipe.view(tid)["done"]  # so the page keeps watching
+        await pipe._tasks[tid]
+        return pipe.view(tid)
+
+    view = asyncio.run(go())
+    assert view["done"] and view["lyrics"]["lines"] == [{"t": 0, "text": "hola"}]
+    assert len(calls) == translated
+
+
+def test_custom_file_wins_over_lrclib(make, monkeypatch):
+    async def lrclib(track, log, client):
+        pytest.fail("LRCLIB was queried")
+
+    pipe, tid = make(mock=False), "spotify:track:1"
+    monkeypatch.setattr(pl, "fetch_custom", lyrics_found)
+    monkeypatch.setattr(pl, "fetch_lyrics", lrclib)
+    pipe.cache.put(tid, {"track": song(tid), "lyrics": {"status": "loading"}})
+
+    asyncio.run(pipe._lookup(tid))
+    assert pipe.cache[tid]["lyrics"]["status"] == "ready"
 
 
 def test_old_tracks_are_evicted_and_reload_from_disk(make, monkeypatch):

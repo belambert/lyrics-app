@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
 - **Now playing:** the Spotify Web API, so it follows whatever's playing on any of your devices: phone, speaker or desktop app. It needs a one-time login (see below).
-- **Lyrics:** [LRCLIB](https://lrclib.net), free with no key. LRCLIB gets three queries at once (an exact match and two searches), and the app picks from all their results: one matching the song's title and artist, with timings, and closest in length.
+- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), our own timings, one file per Spotify track ID. It's checked again each time a song starts, so a new or edited file replaces saved lyrics. Otherwise [LRCLIB](https://lrclib.net), free with no key. LRCLIB gets three queries at once (an exact match and two searches), and the app picks from all their results: one matching the song's title and artist, with timings, and closest in length.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default). Results are cached in `cache/`, so replays are free.
 
 ## Setup
@@ -85,7 +85,7 @@ App secrets like `PASSWORD` stay on Fly; GitHub only holds the deploy token. To 
 - **`t`** toggles the translation. Romanization appears automatically for non-Latin scripts such as Japanese, Korean and Cyrillic. The model that made the translation is named under the lyrics and in the language badge's tooltip.
 - **↻** (refetch) clears the cached result for the song and looks it up again, for when the lyrics are wrong.
 - **⚑** (flag) reports the lyrics as wrong. The server emails `FLAG_EMAIL` the song's debugging details through [Resend](https://resend.com): the track, the LRCLIB match, where playback was and which line was highlighted, the timing offset, the translation status, and each lookup query with all its results. The button just shows ✓ if it was sent, or ✗ with the reason in its tooltip. It only appears when `FLAG_EMAIL` and `RESEND_API_KEY` are set.
-- With `DEBUG=1`, a panel under the song title lists each lookup the app tried (LRCLIB's exact match and two searches), with the search terms it sent and whether it found lyrics. Each LRCLIB query shows how many results it returned, how many are synced, how many match the song's title and artist, and the closest length difference; expand it to see every result, with the one used marked ▶. It fills in as the lookup runs and stays up while the song plays. Click its heading to collapse it.
+- With `DEBUG=1`, a panel under the song title lists each lookup the app tried (the lrc-lyrics file on GitHub, then LRCLIB's exact match and two searches), with the file path or search terms it sent and whether it found lyrics. Each LRCLIB query shows how many results it returned, how many are synced, how many match the song's title and artist, and the closest length difference; expand it to see every result, with the one used marked ▶. It fills in as the lookup runs and stays up while the song plays. Click its heading to collapse it.
 - With `DEBUG=1`, if a translation fails, **Translation debugging details** appears above the lyrics. It shows the backend and model, plus each attempt's duration, finish reason, problem and raw reply. Auto-scroll pauses while it's open.
 - If you scroll by hand, auto-scroll pauses for 4 seconds.
 - On a phone, the screen stays on while a song is playing. This needs HTTPS (or `localhost`), so it works on the hosted app but not over plain `http://` on your Wi-Fi.

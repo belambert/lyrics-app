@@ -19,6 +19,7 @@ class Track(TypedDict):
     album: str
     duration_ms: int
     artwork_url: str | None
+    linked_id: NotRequired[str]  # the release that was asked for, when Spotify played another
 
 
 class NowPlaying(TypedDict):
@@ -39,7 +40,7 @@ class Step(TypedDict):
     """One attempt in a lyrics lookup, as the page lists it."""
 
     t: float  # seconds into the lookup
-    source: str  # "LRCLIB", or "Mock" in mock mode
+    source: str  # "GitHub" or "LRCLIB", or "Mock" in mock mode
     method: str
     query: str  # the search terms or id sent
     outcome: Literal["trying", "found", "missed", "failed"]
