@@ -3,7 +3,7 @@
 Shows live, time-synced lyrics for whatever's playing on Spotify, with an English translation under each line.
 
 - **Now playing:** the Spotify Web API, so it follows whatever's playing on any of your devices: phone, speaker or desktop app. It needs a one-time login (see below).
-- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), our own timings, in `lyrics/isrc/<ISRC>.lrc` or `lyrics/spotify/<track ID>.lrc`. An ISRC identifies the recording, so it matches on every release; track IDs differ between releases. The repo is checked again each time a song starts, so a new or edited file replaces saved lyrics. Otherwise [LRCLIB](https://lrclib.net), free with no key. LRCLIB gets three queries at once (an exact match and two searches), and the app picks from all their results: one matching the song's title and artist, with timings, and closest in length.
+- **Lyrics:** first [lrc-lyrics](https://github.com/belambert/lrc-lyrics), our own timings, one file per Spotify track ID. It's checked again each time a song starts, so a new or edited file replaces saved lyrics. Otherwise [LRCLIB](https://lrclib.net), free with no key. LRCLIB gets three queries at once (an exact match and two searches), and the app picks from all their results: one matching the song's title and artist, with timings, and closest in length.
 - **Translation:** one model call per song, through OpenRouter (an open-weight model by default). Results are cached in `cache/`, so replays are free.
 
 ## Setup

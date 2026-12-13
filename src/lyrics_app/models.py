@@ -19,7 +19,6 @@ class Track(TypedDict):
     album: str
     duration_ms: int
     artwork_url: str | None
-    isrc: NotRequired[str]  # identifies the recording, whichever release it's on
     linked_id: NotRequired[str]  # the release that was asked for, when Spotify played another
 
 
