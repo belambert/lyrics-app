@@ -163,8 +163,6 @@ def _track(t: dict[str, Any]) -> Track:
         "duration_ms": t["duration_ms"],
         "artwork_url": images[0]["url"] if images else None,
     }
-    if isrc := t.get("external_ids", {}).get("isrc"):
-        track["isrc"] = isrc.upper()
     if linked := t.get("linked_from"):
         track["linked_id"] = linked["uri"]
     return track
